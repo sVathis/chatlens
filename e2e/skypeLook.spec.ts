@@ -266,6 +266,10 @@ test("shows a Skype reply with its quote on top, and jumps to the quoted message
   await expect(page.locator('[data-message-id="q1"]')).toHaveCount(0);
   await quote.click();
   await expect(page.locator('[data-message-id="q1"]')).toBeInViewport();
+  // The jump is in the URL and in browser history, like any other navigation
+  await expect(page).toHaveURL(/messageId=q1$/);
+  await page.goBack();
+  await expect(page).not.toHaveURL(/messageId=q1/);
 });
 
 test("parsing a quote loads nothing it names, and a search match deep in a quote is visible", async ({ page }) => {

@@ -39,7 +39,11 @@ import {
 } from "../../utils/messageLocator";
 import { buildDeepLinkUrl } from "../../utils/deepLink";
 import { copyText } from "../../utils/clipboard";
+import { navigateTo } from "../../hooks/useDeepLinkNavigation";
+import type { ProcessedMessage } from "../../types/messages";
 import { useLook } from "../../look";
+
+const NO_MESSAGES: ProcessedMessage[] = [];
 
 const EMPTY_STATE_STYLE: React.CSSProperties = {
   backgroundColor:
@@ -64,7 +68,23 @@ export function MessageView() {
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [mediaGalleryOpened, setMediaGalleryOpened] = useState(false);
   const [currentMediaId, setCurrentMediaId] = useState<string>("");
-  const [searchQuery, setSearchQuery] = useState("");
+  /**
+   * The search, with the view (conversation and perspective) it was typed in. It only
+   * counts in that view: on the render where another conversation is first shown, the
+   * old search is already not this one's, so nothing reacts to it (such as loading the
+   * whole of a conversation nobody searched).
+   */
+  const viewKey = conversation ? getProcessingKey(conversation.id, swapped) : "";
+  const [searchState, setSearchState] = useState({ query: "", viewKey: "" });
+  const searchQuery = searchState.viewKey === viewKey ? searchState.query : "";
+  const setSearchQuery = useCallback(
+    (query: string) => setSearchState({ query, viewKey }),
+    [viewKey],
+  );
+  const clearSearch = useCallback(
+    () => setSearchState((state) => (state.query ? { ...state, query: "" } : state)),
+    [],
+  );
   const [currentMatchIndex, setCurrentMatchIndex] = useState(0);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [isLoadingAll, setIsLoadingAll] = useState(false);
@@ -159,11 +179,11 @@ export function MessageView() {
   useEffect(() => {
     setMediaGalleryOpened(false);
     setCurrentMediaId("");
-    setSearchQuery("");
+    clearSearch();
     setCurrentMatchIndex(0);
     setIsSearchOpen(false);
     setIsLoadingAll(false);
-  }, [conversation?.id, swapped]);
+  }, [conversation?.id, swapped, clearSearch]);
 
   /**
    * Deep link step 1: make sure the processed range includes the target (plus context)
@@ -180,9 +200,9 @@ export function MessageView() {
       conversation.messages.length,
     );
     setLoadedMessageCount((prev) => Math.max(prev, required));
-    setSearchQuery("");
+    clearSearch();
     setCurrentMatchIndex(0);
-  }, [pendingRequestId, targetRawIndex, conversation, setLoadedMessageCount]);
+  }, [pendingRequestId, targetRawIndex, conversation, setLoadedMessageCount, clearSearch]);
 
   // Deep link step 2: find the displayed bubble that represents the original message
   const isProcessedForView =
@@ -277,13 +297,14 @@ export function MessageView() {
   /**
    * From a search result to the message where it is in the conversation: the same
    * navigation a link to the message uses, which clears the search, scrolls to the
-   * message among its neighbours and highlights it.
+   * message among its neighbours and highlights it. Recorded in the URL and in browser
+   * history like any other navigation, so Back returns to where the user was.
    */
   const handleGoToOriginal = useCallback(
     (messageId: string) => {
       if (!conversationId) return;
       setIsSearchOpen(false);
-      useMessageStore.getState().requestNavigation({ conversationId, messageId });
+      navigateTo({ conversationId, messageId });
     },
     [conversationId],
   );
@@ -308,10 +329,13 @@ export function MessageView() {
     return filteredMessages.findIndex((msg) => msg.id === targetMessage.id);
   }, [matchingIndices, currentMatchIndex, processedMessages, searchQuery]);
 
-  const handleSearch = useCallback((query: string) => {
-    setSearchQuery(query);
-    setCurrentMatchIndex(0);
-  }, []);
+  const handleSearch = useCallback(
+    (query: string) => {
+      setSearchQuery(query);
+      setCurrentMatchIndex(0);
+    },
+    [setSearchQuery],
+  );
 
   const handleNavigateMatch = useCallback(
     (direction: "next" | "previous") => {
@@ -558,7 +582,12 @@ export function MessageView() {
           </div>
         )}
         <MessageList
-          messages={processedMessages}
+          // Only this view's messages. Just after another conversation is chosen (or the
+          // roles are swapped) the processed messages are still the last view's, until
+          // this one's are ready: showing them would put one conversation's messages
+          // under another's name for a moment, and their different height shifts the
+          // scroll position while the list is settling at the newest message
+          messages={isProcessedForView ? processedMessages : NO_MESSAGES}
           isLoadingMore={isLoadingMore}
           isRoleSwapped={swapped}
           isGroup={conversation.kind === "group" || conversation.kind === "community"}

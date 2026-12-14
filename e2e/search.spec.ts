@@ -1,7 +1,13 @@
 import { writeFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
 import { CHATLENS_E2E_BASE_URL } from "../playwright.config";
-import { createSyntheticConversation, messageIdFor } from "../src/__tests__/fixtures/syntheticExport";
+import {
+  CONVERSATION_ID,
+  GROUP_CONVERSATION_ID,
+  createSyntheticConversation,
+  createSyntheticExport,
+  messageIdFor,
+} from "../src/__tests__/fixtures/syntheticExport";
 import { uploadInput } from "./helpers";
 
 // Far more than the viewer loads at first (50), so the oldest messages are only found if
@@ -58,7 +64,10 @@ test("a search covers the whole conversation, not only the messages loaded so fa
   // Nothing is left to load: no "loading older messages" note stays behind
   await expect(page.getByText("Loading older messages...")).toHaveCount(0);
   await page.screenshot({ path: testInfo.outputPath("search-result.png") });
+  const beforeJump = page.url();
   await result.getByRole("button", { name: "Go to original" }).click();
+  // The URL names the message, as the store does: a reload would open the same place
+  await expect(page).toHaveURL(new RegExp(`messageId=${messageIdFor(700)}$`));
   // The search is over, and the message is on screen among its neighbours, highlighted
   // (The closed search bar is collapsed, not removed: its button says whether it is open)
   const searchButton = page.getByRole("button", { name: "Search messages" });
@@ -73,6 +82,16 @@ test("a search covers the whole conversation, not only the messages loaded so fa
   await searchButton.click();
   await expect(searchButton).toHaveAttribute("data-variant", "filled");
   await expect(search).toHaveValue("");
+  await searchButton.click();
+
+  // The jump is a step in browser history: Back returns to before it, Forward to the message
+  await page.goBack();
+  await expect(page).toHaveURL(beforeJump);
+  await expect(result).not.toHaveAttribute("data-deeplink-target", "true");
+  await page.goForward();
+  await expect(page).toHaveURL(new RegExp(`messageId=${messageIdFor(700)}$`));
+  await expect(result).toBeInViewport();
+  await expect(result).toHaveAttribute("data-deeplink-target", "true");
 });
 
 test("a search covers a whole Viber conversation too", async ({ page }) => {
@@ -121,4 +140,53 @@ test("a search covers a whole Viber conversation too", async ({ page }) => {
   await expect(found).toHaveAttribute("data-deeplink-target", "true");
   await expect(page.locator('[data-message-id="1001"]')).toBeVisible();
   await expect(page.locator("[data-go-to-original]")).toHaveCount(0);
+});
+
+test("a search stays with its conversation and perspective: it loads nothing elsewhere", async ({
+  page,
+}, testInfo) => {
+  // Two conversations of different sizes: a group of 120 messages and a chat of 400
+  const exportPath = testInfo.outputPath("export.json");
+  await writeFile(exportPath, JSON.stringify(createSyntheticExport(400).exportData));
+  await page.goto(CHATLENS_E2E_BASE_URL);
+  await uploadInput(page).setInputFiles(exportPath);
+
+  const entry = (id: string) => page.locator(`[data-conversation-id="${id}"]`);
+  const loadAll = page.getByRole("button", { name: "Load all messages" });
+  const searchButton = page.getByRole("button", { name: "Search messages" });
+  const search = page.getByPlaceholder("Search messages...");
+
+  // Search in the group: all of it gets loaded
+  await entry(GROUP_CONVERSATION_ID).click();
+  await expect(loadAll).toBeVisible();
+  await searchButton.click();
+  await search.fill("message number 7");
+  await expect(page.locator("mark").first()).toBeVisible();
+  await expect(loadAll).toHaveCount(0);
+
+  // Open the larger chat while that search is still on: nobody searched here, so it
+  // opens as any conversation does, with only its newest messages loaded
+  await entry(CONVERSATION_ID).click();
+  await expect(page.locator(`[data-message-id="${messageIdFor(399)}"]`)).toBeInViewport();
+  await expect(loadAll).toBeVisible();
+  await expect(page.locator(`[data-message-id="${messageIdFor(0)}"]`)).toHaveCount(0);
+  await expect(page.locator("mark")).toHaveCount(0);
+  await expect(search).toHaveValue("");
+  // A moment later, still so (the old search can't catch up with this conversation)
+  await page.waitForTimeout(500);
+  await expect(loadAll).toBeVisible();
+
+  // Search here, then swap roles: the search ends with the perspective it was made in,
+  // and the swapped view starts with only its newest messages too
+  await searchButton.click();
+  await search.fill("message number 39");
+  await expect(page.locator("mark").first()).toBeVisible();
+  await expect(loadAll).toHaveCount(0);
+  await page.getByRole("button", { name: "View from other person's perspective" }).click();
+  await expect(page.locator(`[data-message-id="${messageIdFor(399)}"]`)).toBeInViewport();
+  await expect(page.locator("mark")).toHaveCount(0);
+  await expect(search).toHaveValue("");
+  await expect(loadAll).toBeVisible();
+  await page.waitForTimeout(500);
+  await expect(loadAll).toBeVisible();
 });

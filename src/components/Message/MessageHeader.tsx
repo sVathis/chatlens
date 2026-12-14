@@ -132,6 +132,7 @@ export function MessageHeader({
           )}
           <Tooltip label={roleSwapTooltip} position="bottom">
             <ActionIcon
+              aria-label={roleSwapTooltip}
               variant={swapped ? "filled" : "subtle"}
               color={swapped ? "blue" : "gray"}
               onClick={onRoleSwap}
