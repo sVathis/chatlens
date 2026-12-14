@@ -105,6 +105,10 @@ describe("XML entities", () => {
     expect(decodeXmlEntities("&amp;lt; &nbsp; &#0; &#xD800; &#x110000; A & B")).toBe(
       "&lt; &nbsp; &#0; &#xD800; &#x110000; A & B",
     );
+    // Names every object has are not entities
+    for (const name of ["constructor", "toString", "__proto__", "hasOwnProperty", "valueOf"]) {
+      expect(decodeXmlEntities(`A &${name}; B`)).toBe(`A &${name}; B`);
+    }
   });
 });
 
@@ -202,6 +206,39 @@ describe("a call line", () => {
     expect(filterMessages(escaped, "smith & jones")).toHaveLength(1);
     holder.innerHTML = highlightSearchMatch(escaped[0].content, "smith & jones");
     expect(holder.querySelector("abbr > mark")?.textContent).toBe("Shown Other");
+  });
+
+  it("is highlighted as it reads, without touching how it is written", () => {
+    const shownText = (html: string) => {
+      const holder = document.createElement("div");
+      holder.innerHTML = html;
+      return holder;
+    };
+    const content = callContent([call("c1", 10, [[OTHER_ID, "Smith &amp; Jones &lt;amp&gt;"]])]);
+    const plain = shownText(content).textContent;
+    expect(plain).toBe("Call ended • 14m 28s • Smith & Jones <amp>");
+    // Whatever is searched for, the line reads the same, and the marks are the matches
+    for (const [query, marks] of [
+      ["&", ["&"]],
+      ["amp", ["amp"]],
+      ["lt", []],
+      ["<", ["<"]],
+      ["& jones <", ["& Jones <"]],
+      ["quot", []],
+      ["s", ["s", "S", "s"]],
+    ] as const) {
+      const holder = shownText(highlightSearchMatch(content, query));
+      expect(holder.textContent).toBe(plain);
+      expect([...holder.querySelectorAll("mark")].map((mark) => mark.textContent)).toEqual(marks);
+    }
+    // Tags and attributes are never matched: only the text between them
+    const tagged = '<a href="https://example.test/span" title="span">a span</a> <strong>span</strong>';
+    const holder = shownText(highlightSearchMatch(tagged, "span"));
+    expect(holder.querySelector("a")!.getAttribute("href")).toBe("https://example.test/span");
+    expect(holder.querySelector("a")!.getAttribute("title")).toBe("span");
+    expect(holder.querySelectorAll("mark")).toHaveLength(2);
+    expect(highlightSearchMatch(tagged, "strong")).toBe(tagged);
+    expect(highlightSearchMatch(tagged, "href")).toBe(tagged);
   });
 
   it("can't smuggle markup in through either name", () => {

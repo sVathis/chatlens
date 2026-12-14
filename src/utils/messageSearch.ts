@@ -1,12 +1,10 @@
 import type { ProcessedMessage } from "../types/messages";
-import { decodeXmlEntities } from "./xmlEntities";
 
-const MARK_OPEN = '<mark style="background-color: rgba(255, 255, 0, 0.4); padding: 2px 0;">';
-/** A word with a tooltip that says what it stands for: `<abbr title="Label: value">`. */
-const ABBR = /<abbr title="([^"]*)">([\s\S]*?)<\/abbr>/g;
+const MARK_STYLE = "background-color: rgba(255, 255, 0, 0.4); padding: 2px 0;";
 
 /**
- * What a tooltip holds besides its label: of "Name in the call record: Some Name", the
+ * What a tooltip (`<abbr title="Label: value">`) holds besides its label: of
+ * "Name in the call record: Some Name", the
  * name. It is part of the archive although it isn't on screen, so it is searchable.
  */
 function tooltipValue(title: string): string {
@@ -70,83 +68,51 @@ export function filterMessages(
 }
 
 /**
- * Highlights search matches in HTML content.
- * Returns HTML with highlighted matches wrapped in a mark tag.
- * Uses a simple approach that works for most cases but may not handle
- * all edge cases with complex nested HTML.
+ * Highlights search matches in HTML content: the HTML again, with each match wrapped in
+ * a mark tag.
+ *
+ * Matches are looked for in the text as it reads, node by node, never in the HTML as it
+ * is written: "&" is found in "Smith &amp; Jones" as one character, and a tag's name or
+ * an attribute is never matched or cut. A match that runs across a tag (half of it in
+ * bold, say) isn't highlighted. A word whose tooltip matches (see tooltipValue) is
+ * highlighted whole: the match itself is in the tooltip, which can't be marked.
  */
 export function highlightSearchMatch(html: string, query: string): string {
-  if (!query.trim() || !html) return html;
-  return highlightTooltipMatches(highlightVisibleMatches(html, query), query);
-}
+  if (!query.trim() || !html || typeof document === "undefined") return html;
 
-/**
- * A word whose tooltip matches the search is highlighted whole: the match itself is in
- * the tooltip, which can't be marked.
- */
-function highlightTooltipMatches(html: string, query: string): string {
+  // A template's content is inert: nothing in it loads or runs while it is here
+  const template = document.createElement("template");
+  template.innerHTML = html;
+  const mark = (text: string) => {
+    const element = document.createElement("mark");
+    element.setAttribute("style", MARK_STYLE);
+    element.textContent = text;
+    return element;
+  };
+
+  const walker = document.createTreeWalker(template.content, NodeFilter.SHOW_TEXT);
+  const textNodes: Text[] = [];
+  while (walker.nextNode()) textNodes.push(walker.currentNode as Text);
+  let changed = false;
+  for (const node of textNodes) {
+    const parts = splitSearchMatches(node.data, query);
+    if (!parts.some((part) => part.match)) continue;
+    node.replaceWith(...parts.map((part) => (part.match ? mark(part.text) : part.text)));
+    changed = true;
+  }
+
   const searchQuery = query.trim().toLowerCase();
-  return html.replace(ABBR, (whole, title: string, shown: string) => {
-    if (shown.includes("<mark")) return whole;
-    if (!tooltipValue(decodeXmlEntities(title)).toLowerCase().includes(searchQuery)) return whole;
-    return `<abbr title="${title}">${MARK_OPEN}${shown}</mark></abbr>`;
-  });
-}
-
-function highlightVisibleMatches(html: string, query: string): string {
-
-  const searchQuery = query.trim();
-  const escapedQuery = searchQuery.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const regex = new RegExp(`(${escapedQuery})`, "gi");
-
-  // If the content is plain text (no HTML tags), simple replacement works
-  if (!/<[^>]+>/.test(html)) {
-    return html.replace(
-      regex,
-      '<mark style="background-color: rgba(255, 255, 0, 0.4); padding: 2px 0;">$1</mark>',
-    );
+  for (const abbr of template.content.querySelectorAll("abbr[title]")) {
+    if (abbr.querySelector("mark")) continue;
+    if (!tooltipValue(abbr.getAttribute("title") ?? "").toLowerCase().includes(searchQuery)) continue;
+    const whole = mark("");
+    whole.append(...abbr.childNodes);
+    abbr.append(whole);
+    changed = true;
   }
 
-  // For HTML content, we need to be more careful
-  // We'll use a simple approach: replace text nodes while avoiding tags
-  // This works by finding text that's not inside HTML tags
-  let lastIndex = 0;
-  const parts: string[] = [];
-  let inTag = false;
-
-  // Simple state machine to track if we're inside a tag
-  for (let i = 0; i < html.length; i++) {
-    if (html[i] === "<") {
-      if (lastIndex < i) {
-        // Process text before the tag
-        const textBefore = html.substring(lastIndex, i);
-        const highlighted = textBefore.replace(
-          regex,
-          '<mark style="background-color: rgba(255, 255, 0, 0.4); padding: 2px 0;">$1</mark>',
-        );
-        parts.push(highlighted);
-      }
-      inTag = true;
-      lastIndex = i;
-    } else if (html[i] === ">" && inTag) {
-      // End of tag, include the tag as-is
-      parts.push(html.substring(lastIndex, i + 1));
-      lastIndex = i + 1;
-      inTag = false;
-    }
-  }
-
-  // Process any remaining text after the last tag
-  if (lastIndex < html.length) {
-    const textAfter = html.substring(lastIndex);
-    const highlighted = textAfter.replace(
-      regex,
-      '<mark style="background-color: rgba(255, 255, 0, 0.4); padding: 2px 0;">$1</mark>',
-    );
-    parts.push(highlighted);
-  }
-
-  return parts.join("");
+  // Untouched, it is returned as it came, not as the browser would write it again
+  return changed ? template.innerHTML : html;
 }
 
 /** Whether plain text contains the search query (never, for an empty query). */
