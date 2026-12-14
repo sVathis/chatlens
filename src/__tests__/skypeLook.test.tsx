@@ -1,0 +1,164 @@
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { ConversationList } from "../components/Conversation/ConversationList";
+import { MessageBubble } from "../components/Message/MessageBubble";
+import { getLook, skypeLook } from "../look";
+import { useAvatarStore } from "../look/avatarStore";
+import { formatSkypeDay, formatSkypeTime } from "../look/skype";
+import { useMessageStore } from "../store/messageStore";
+import type { ProcessedMessage } from "../types/messages";
+import { installLayout } from "./fixtures/layout";
+import { renderApp, renderInApp, unmountApp, waitFor } from "./fixtures/renderApp";
+import {
+  CONVERSATION_ID,
+  OTHER_ID,
+  OWNER_ID,
+  createSyntheticExport,
+} from "./fixtures/syntheticExport";
+
+const initialState = useMessageStore.getState();
+const initialAvatars = useAvatarStore.getState();
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+let uninstallLayout: () => void;
+const createObjectURL = URL.createObjectURL;
+const revokeObjectURL = URL.revokeObjectURL;
+let urlCount = 0;
+
+beforeAll(() => {
+  (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = false;
+  uninstallLayout = installLayout();
+  URL.createObjectURL = () => `blob:synthetic/${++urlCount}`;
+  URL.revokeObjectURL = () => {};
+});
+afterAll(() => {
+  uninstallLayout();
+  URL.createObjectURL = createObjectURL;
+  URL.revokeObjectURL = revokeObjectURL;
+});
+beforeEach(() => {
+  useMessageStore.setState(initialState, true);
+  useAvatarStore.setState({ ...initialAvatars, urls: {}, loaded: false }, true);
+  window.history.replaceState(null, "", "/");
+  useMessageStore.getState().setExportData(createSyntheticExport(30).chatExport);
+});
+afterEach(unmountApp);
+
+// Local time, so the times below don't depend on the machine's time zone
+const AT = new Date(2023, 4, 24, 12, 48).toISOString();
+
+function message(overrides: Partial<ProcessedMessage>): ProcessedMessage {
+  return {
+    id: "m1",
+    displayName: "Synthetic Other",
+    timestamp: AT,
+    content: "Synthetic text",
+    type: "text",
+    from: OTHER_ID,
+    isOwner: false,
+    originalMessageType: "RichText",
+    ...overrides,
+  };
+}
+
+async function renderBubble(props: Partial<ProcessedMessage>, showSender = true) {
+  renderInApp(
+    <div data-bubble>
+      <MessageBubble message={message(props)} showSender={showSender} showTimestamp />
+    </div>,
+  );
+  await waitFor(() => document.querySelector("[data-bubble] [data-skype-row]") !== null, "the bubble");
+  return document.querySelector<HTMLElement>("[data-bubble]")!;
+}
+
+describe("the Skype look", () => {
+  it("is what a Skype export gets", () => {
+    expect(getLook("skype")).toBe(skypeLook);
+    expect(skypeLook.ownBubble).toContain("#d4f8ff");
+    expect(skypeLook.otherBubble).toContain("#f1f1f1");
+  });
+
+  it("writes times and days the way Skype does", () => {
+    expect(formatSkypeTime(AT)).toBe("12:48 PM");
+    expect(formatSkypeTime(new Date(2023, 4, 24, 13, 12).toISOString())).toBe("1:12 PM");
+    expect(formatSkypeDay(AT)).toBe("Wednesday, 24 May, 2023");
+    expect(formatSkypeDay("not a date")).toBeNull();
+  });
+
+  it("puts the picture, name and time above the first of someone else's messages", async () => {
+    const bubble = await renderBubble({});
+    await waitFor(() => bubble.querySelector("[data-skype-bubble]") !== null, "the bubble");
+    expect(bubble.querySelector("[data-skype-meta]")?.textContent).toBe("Synthetic Other, 12:48 PM");
+    const avatar = bubble.querySelector("[data-skype-avatar]")!;
+    expect(avatar.textContent).toBe("SO");
+    expect(avatar.hasAttribute("data-has-picture")).toBe(false);
+    expect(bubble.querySelector("[data-skype-smiley]")).not.toBeNull();
+    expect(bubble.querySelector("[data-skype-bubble]")!.textContent).toBe("Synthetic text");
+  });
+
+  it("leaves the header off later messages of a run", async () => {
+    const bubble = await renderBubble({}, false);
+    await waitFor(() => bubble.querySelector("[data-skype-bubble]") !== null, "the bubble");
+    expect(bubble.querySelector("[data-skype-meta]")).toBeNull();
+    expect(bubble.querySelector("[data-skype-avatar]")).toBeNull();
+  });
+
+  it("shows only the time above the owner's messages, with no picture or smiley", async () => {
+    const bubble = await renderBubble({ from: OWNER_ID, isOwner: true, displayName: "Synthetic Owner" });
+    await waitFor(() => bubble.querySelector("[data-skype-bubble]") !== null, "the bubble");
+    expect(bubble.querySelector("[data-skype-meta]")?.textContent).toBe("12:48 PM");
+    expect(bubble.querySelector("[data-skype-avatar]")).toBeNull();
+    expect(bubble.querySelector("[data-skype-smiley]")).toBeNull();
+  });
+
+  it("says when a message was edited", async () => {
+    const first = await renderBubble({ edited: true });
+    await waitFor(() => first.querySelector("[data-edited]") !== null, "the edited note");
+    expect(first.querySelector("[data-skype-meta]")?.textContent).toContain("Edited");
+  });
+
+  it("shows the picture chosen for a person, here and in the conversation list", async () => {
+    const bubble = await renderBubble({});
+    // Choosing through the avatar's menu is covered in e2e/skypeLook.spec.ts
+    const picture = new File(["synthetic"], "face.png", { type: "image/png" });
+    expect(await useAvatarStore.getState().setPicture(OTHER_ID, picture)).toBe(true);
+
+    await waitFor(
+      () => bubble.querySelector("[data-skype-avatar][data-has-picture]") !== null,
+      "the picture",
+    );
+    expect(useAvatarStore.getState().urls[OTHER_ID]).toMatch(/^blob:synthetic\//);
+
+    // The chat with that person shows the same picture in the list
+    unmountApp();
+    renderInApp(<ConversationList searchQuery="" />);
+    await waitFor(
+      () =>
+        document.querySelector(
+          `[data-conversation-id="${CONVERSATION_ID}"] [data-skype-avatar][data-has-picture]`,
+        ) !== null,
+      "the picture in the list",
+    );
+
+    await useAvatarStore.getState().removePicture(OTHER_ID);
+    await sleep(20);
+    expect(
+      document.querySelector(`[data-conversation-id="${CONVERSATION_ID}"] [data-has-picture]`),
+    ).toBeNull();
+  });
+
+  it("refuses a file that isn't an image", async () => {
+    const stored = await useAvatarStore
+      .getState()
+      .setPicture(OTHER_ID, new File(["x"], "notes.txt", { type: "text/plain" }));
+    expect(stored).toBe(false);
+    expect(useAvatarStore.getState().urls[OTHER_ID]).toBeUndefined();
+  });
+
+  it("writes the day across the conversation, as Skype does", async () => {
+    renderApp();
+    await waitFor(() => document.querySelector("[data-date-row]") !== null, "a date row");
+    for (const row of document.querySelectorAll("[data-date-row]")) {
+      expect(row.textContent).toMatch(/^[A-Z][a-z]+day, \d{1,2} [A-Z][a-z]+, \d{4}$/);
+    }
+  });
+});

@@ -9,7 +9,7 @@ import { useExportData } from "../store/messageStore";
  * may use `light-dark()`, so each look covers the light and the dark scheme.
  */
 export interface Look {
-  id: "default" | "viber";
+  id: "default" | "viber" | "skype";
   /** Selection, focus and links. */
   accent: string;
   /** The conversation background behind the bubbles. */
@@ -93,7 +93,49 @@ export const viberLook: Look = {
   palette: VIBER_PALETTE,
 };
 
-const LOOKS: Record<SourceId, Look> = { skype: defaultLook, viber: viberLook };
+/** Skype's cyan, in ten shades for Mantine (index 6 is close to the app's #00aff0). */
+const SKYPE_PALETTE: MantineColorsTuple = [
+  "#e3f8ff",
+  "#cdeefd",
+  "#9ddbf7",
+  "#69c8f2",
+  "#40b8ee",
+  "#25aeec",
+  "#00a3e6",
+  "#0090cd",
+  "#0080b8",
+  "#006fa3",
+];
+
+const skypeOwnBubble = "light-dark(#d4f8ff, #0c4a5e)";
+const skypeOtherBubble = "light-dark(#f1f1f1, #2d2d2d)";
+
+/**
+ * Skype for desktop's look (version 8, the last one): white background, flat grey bubbles
+ * for other people with their picture, name and time above, light cyan bubbles for the
+ * owner with the time above, and the date as a line across the page.
+ */
+export const skypeLook: Look = {
+  id: "skype",
+  accent: "#00a3e6",
+  chatBackground: "light-dark(#ffffff, #1b1b1b)",
+  ownBubble: skypeOwnBubble,
+  ownText: "light-dark(#1b1b1b, #f1f1f1)",
+  otherBubble: skypeOtherBubble,
+  otherText: "light-dark(#1b1b1b, #f1f1f1)",
+  mediaOwn: skypeOwnBubble,
+  mediaOther: skypeOtherBubble,
+  quoteBar: "#00a3e6",
+  selectedRow: "light-dark(#e3f6fd, #2d2d2d)",
+  bubbleRadius: 12,
+  groupAvatars: false,
+  timeInBubble: false,
+  datePill: false,
+  voicePlayer: false,
+  palette: SKYPE_PALETTE,
+};
+
+const LOOKS: Record<SourceId, Look> = { skype: skypeLook, viber: viberLook };
 
 export function getLook(source: SourceId | undefined): Look {
   return (source && LOOKS[source]) || defaultLook;
