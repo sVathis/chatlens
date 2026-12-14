@@ -3,7 +3,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { crc32, deflateSync } from "node:zlib";
 import { CHATLENS_E2E_BASE_URL } from "../playwright.config";
-import { uploadInput } from "./helpers";
+import { uploadFolder, uploadInput } from "./helpers";
 
 // A synthetic Skype export: one chat, laid out like a typical exchange. No real content.
 const OWNER = "8:live:.cid.synthetic-owner";
@@ -157,7 +157,7 @@ test("keeps every message's time and readable media text in the Skype look", asy
   await writeFile(join(folder, "media", "0-weu-d1-syntheticnotes.1.pdf"), "%PDF-1.4\n%%EOF\n");
 
   await page.goto(CHATLENS_E2E_BASE_URL);
-  await page.locator('input[type="file"][webkitdirectory]').setInputFiles(folder);
+  await uploadFolder(page, folder);
   await expect(page.locator("[data-skype-row]")).toHaveCount(6);
 
   // Their text is dark on the light cyan bubble, not white

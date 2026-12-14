@@ -29,3 +29,16 @@ export const markTab = (page: Page) =>
   page.evaluate(() => ((window as Window & { e2eMarker?: string }).e2eMarker = "not reloaded"));
 export const readMark = (page: Page) =>
   page.evaluate(() => (window as Window & { e2eMarker?: string }).e2eMarker);
+
+/**
+ * Uploads an export folder through the folder picker. Playwright's folder upload to
+ * Firefox sometimes never returns although the page got the files and has already shown
+ * the export (about 1 run in 6, in CI and locally), so this goes on as soon as the page
+ * shows a conversation, without waiting for the upload call to return.
+ */
+export async function uploadFolder(page: Page, folder: string) {
+  const upload = page.locator('input[type="file"][webkitdirectory]').setInputFiles(folder);
+  // A call left hanging fails when the page closes: that's expected, not a test failure
+  upload.catch(() => {});
+  await Promise.race([upload, page.locator("[data-conversation-id]").first().waitFor()]);
+}

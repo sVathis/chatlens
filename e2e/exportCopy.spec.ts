@@ -12,7 +12,7 @@ import {
   createSyntheticExport,
   messageIdFor,
 } from "../src/__tests__/fixtures/syntheticExport";
-import { linkedMessage, markTab, readMark, reportHtml, uploadInput } from "./helpers";
+import { linkedMessage, markTab, readMark, reportHtml, uploadFolder, uploadInput } from "./helpers";
 
 const FINDINGS: DeepLinkTarget[] = [
   { conversationId: CONVERSATION_ID, messageId: messageIdFor(150) },
@@ -181,9 +181,7 @@ test("a report made before the rename (tab named skypelens) still copies the exp
 
 test("media files survive the copy and open in the report's tab", async ({ context }, testInfo) => {
   const folder = await writeExportFolder(testInfo);
-  const userTab = await openUserTab(context, (page) =>
-    page.locator('input[type="file"][webkitdirectory]').setInputFiles(folder),
-  );
+  const userTab = await openUserTab(context, (page) => uploadFolder(page, folder));
   const original = await mediaFiles(userTab);
   expect(original.map((file) => file.key).sort()).toEqual(
     // Each attachment under its file name, and under its name without extension
