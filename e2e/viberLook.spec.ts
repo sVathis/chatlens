@@ -146,8 +146,14 @@ for (const width of [320, 375, 768]) {
   test(`dates and times stay whole inside the bubbles in a ${width}px window`, async ({ page }, testInfo) => {
     // The direct chat (an edited message, a reply, a call) and a group, which has the
     // sender's picture beside the bubbles as well
-    const group = { id: 11, title: "Synthetic Group", type: "group" as const, memberIds: [2], messages };
-    for (const chat of [data.chats[0], group]) {
+    // In September, the longest month name
+    const inSeptember = messages.map((message) => ({
+      ...message,
+      timestamp: new Date(new Date(message.timestamp).setMonth(8)).getTime(),
+    }));
+    const direct = { ...data.chats[0], messages: inSeptember };
+    const group = { id: 11, title: "Synthetic Group", type: "group" as const, memberIds: [2], messages: inSeptember };
+    for (const chat of [direct, group]) {
       await page.setViewportSize({ width, height: 900 });
       await page.goto(CHATLENS_E2E_BASE_URL);
       await uploadInput(page).setInputFiles({
@@ -155,7 +161,7 @@ for (const width of [320, 375, 768]) {
         buffer: Buffer.from(JSON.stringify({ ...data, chats: [chat] })),
       });
       await expect(page.locator("[data-viber-row]")).toHaveCount(5);
-      await expect(page.locator("[data-bubble-time]").first()).toHaveText("Edited 24 May 2023, 2:32:00 PM");
+      await expect(page.locator("[data-bubble-time]").first()).toHaveText("Edited 24 September 2023, 2:32:00 PM");
 
       const rows = await page.locator("[data-viber-row]").evaluateAll((elements) =>
         elements.map((row) => {
@@ -196,13 +202,18 @@ for (const width of [320, 375, 768]) {
         // A long message keeps a bubble wide enough to read
         if (row.words > 100) expect(bubble.right - bubble.left).toBeGreaterThan(150);
       }
-      // The call's date and time fit in its pill
+      // The call's date and time fit in its pill: each unbreakable half, not only the
+      // line that holds them (which can fit while its text runs out of it)
       const call = await page.locator("[data-viber-call]").evaluate((pill) => {
-        const time = pill.querySelector("[data-call-time]")!.getBoundingClientRect();
         const box = pill.getBoundingClientRect();
-        return { inside: time.left >= box.left && time.right <= box.right, text: pill.querySelector("[data-call-time]")!.textContent };
+        const time = pill.querySelector("[data-call-time]")!;
+        const parts = [time, ...time.querySelectorAll(".date-time-part")].map((part) => {
+          const rect = part.getBoundingClientRect();
+          return rect.width > 0 && rect.left >= box.left && rect.right <= box.right;
+        });
+        return { inside: parts, text: time.textContent };
       });
-      expect(call).toEqual({ inside: true, text: "24 May 2023, 8:37:00 PM" });
+      expect(call).toEqual({ inside: [true, true, true], text: "24 September 2023, 8:37:00 PM" });
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
       await page.screenshot({ path: testInfo.outputPath(`viber-${chat.type}-${width}.png`) });
     }

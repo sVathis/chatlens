@@ -5,7 +5,9 @@ import { skypeSource } from "../sources/skype";
 import { conversationNames, getMessagePreview, processMessages } from "../sources/skype/messageProcessor";
 import type { Message } from "../sources/skype/types";
 import { useMessageStore } from "../store/messageStore";
+import { filterMessages, highlightSearchMatch } from "../utils/messageSearch";
 import { sanitizeMessageHtml } from "../utils/sanitizeHtml";
+import { decodeXmlEntities } from "../utils/xmlEntities";
 import { installLayout } from "./fixtures/layout";
 import { renderInApp, unmountApp, waitFor } from "./fixtures/renderApp";
 import { CONVERSATION_ID, OTHER_ID, OWNER_ID, createSyntheticExport } from "./fixtures/syntheticExport";
@@ -66,6 +68,44 @@ describe("the names a conversation's people go by", () => {
     // Worked out once per conversation
     expect(conversationNames(MESSAGES)).toBe(names);
   });
+
+  it("are never taken from a call, a notice or another event, however new", () => {
+    const key = OTHER_ID.replace(/^\d+:/, "").toLowerCase();
+    // Newest first: events that carry a name of their own, then the person's message
+    const event = (id: string, messagetype: string, minute: number): Message => ({
+      ...text(id, OTHER_ID, "Profile Name Of Other", minute),
+      messagetype,
+      content: messagetype === "Event/Call" ? CALL.content : "Synthetic event",
+    });
+    const messages = [
+      event("e3", "Event/Call", 30),
+      event("e2", "Notice", 20),
+      event("e1", "ThreadActivity/TopicUpdate", 15),
+      text("m1", OTHER_ID, "Shown Other", 0),
+    ];
+    expect(conversationNames(messages).get(key)).toBe("Shown Other");
+    // So the call line still gets the conversation's name
+    expect(callContent(messages)).toContain(">Shown Other</abbr>");
+    // With no message of theirs, an event's name isn't used either
+    expect(conversationNames(messages.slice(0, 3)).has(key)).toBe(false);
+    // Every kind of message a person writes or sends counts
+    for (const messagetype of ["Text", "RichText", "RichText/UriObject", "RichText/Media_GenericFile"]) {
+      const written = [{ ...text("m1", OTHER_ID, "Shown Other", 0), messagetype }];
+      expect(conversationNames(written).get(key)).toBe("Shown Other");
+    }
+  });
+});
+
+describe("XML entities", () => {
+  it("are read once, named and numeric", () => {
+    expect(decodeXmlEntities("Smith &amp; Jones")).toBe("Smith & Jones");
+    expect(decodeXmlEntities("&quot;Q&quot; &lt;b&gt; &apos;a&apos;")).toBe(`"Q" <b> 'a'`);
+    expect(decodeXmlEntities("Ren&#233;e &#xE9;&#x1F600;")).toBe("Renée é😀");
+    // One pass only, and what isn't an entity stays
+    expect(decodeXmlEntities("&amp;lt; &nbsp; &#0; &#xD800; &#x110000; A & B")).toBe(
+      "&lt; &nbsp; &#0; &#xD800; &#x110000; A & B",
+    );
+  });
 });
 
 describe("a call line", () => {
@@ -104,6 +144,64 @@ describe("a call line", () => {
     expect(callContent(messages, true)).toBe(
       'Call ended • 14m 28s • You, <abbr title="Name in the call record: Profile Name Of Owner">Shown Owner</abbr>',
     );
+  });
+
+  // The call record is XML: its names are read as text before they are compared or shown
+  it.each([
+    ["Smith &amp; Jones", "Smith & Jones"],
+    ["Sam &quot;Sammy&quot; Synthetic", 'Sam "Sammy" Synthetic'],
+    ["A &lt;B&gt; C", "A <B> C"],
+    ["Ren&#233;e &#xC9;xample", "Renée Éxample"],
+  ])("reads %s in a call record as %s", (written, name) => {
+    const shown = (messages: Message[]) => {
+      const holder = document.createElement("div");
+      holder.innerHTML = sanitizeMessageHtml(callContent(messages));
+      return holder;
+    };
+    // Alone, the name is shown as it reads
+    const alone = shown([call("c1", 10, [[OTHER_ID, written]])]);
+    expect(alone.textContent).toBe(`Call ended • 14m 28s • ${name}`);
+    expect(alone.children).toHaveLength(0);
+    // The same name on the person's messages: no tooltip, as the two agree
+    const agreeing = shown([call("c1", 10, [[OTHER_ID, written]]), text("m1", OTHER_ID, name, 0)]);
+    expect(agreeing.querySelector("abbr")).toBeNull();
+    expect(agreeing.textContent).toBe(`Call ended • 14m 28s • ${name}`);
+    // Another name on their messages: the record's name, as it reads, in the tooltip
+    const differing = shown([call("c1", 10, [[OTHER_ID, written]]), text("m1", OTHER_ID, "Shown Other", 0)]);
+    expect(differing.querySelector("abbr")!.getAttribute("title")).toBe(`Name in the call record: ${name}`);
+    // And as text in the conversation list
+    expect(getMessagePreview(call("c1", 10, [[OTHER_ID, written]]), OWNER_ID)).toBe(
+      `Call ended • 14m 28s • ${name}`,
+    );
+  });
+
+  it("is found by the name in the call record too, and shows where", () => {
+    const shown = processForDisplay(skypeSource, MESSAGES, { ownerId: OWNER_ID, swapped: false });
+    const found = filterMessages(shown, "profile name of");
+    expect(found.map((message) => message.type)).toEqual(["call"]);
+    // The match is in the tooltip, so the name standing for it is marked
+    const holder = document.createElement("div");
+    holder.innerHTML = highlightSearchMatch(found[0].content, "profile name of");
+    expect(holder.querySelector("abbr > mark")?.textContent).toBe("Shown Other");
+    expect(holder.querySelector("abbr")!.getAttribute("title")).toBe(
+      "Name in the call record: Profile Name Of Other",
+    );
+    // The tooltip's label is not part of the archive: it finds nothing
+    expect(filterMessages(shown, "in the call record")).toEqual([]);
+    expect(highlightSearchMatch(found[0].content, "call record")).toBe(found[0].content);
+    // A match on the name shown is marked in the usual way, once
+    holder.innerHTML = highlightSearchMatch(found[0].content, "Other");
+    expect(holder.querySelectorAll("mark")).toHaveLength(1);
+    expect(holder.querySelector("mark")!.textContent).toBe("Other");
+    // A name with characters HTML escapes is found as it reads
+    const escaped = processForDisplay(
+      skypeSource,
+      [call("c1", 10, [[OTHER_ID, "Smith &amp; Jones"]]), text("m1", OTHER_ID, "Shown Other", 0)],
+      { ownerId: OWNER_ID, swapped: false },
+    );
+    expect(filterMessages(escaped, "smith & jones")).toHaveLength(1);
+    holder.innerHTML = highlightSearchMatch(escaped[0].content, "smith & jones");
+    expect(holder.querySelector("abbr > mark")?.textContent).toBe("Shown Other");
   });
 
   it("can't smuggle markup in through either name", () => {

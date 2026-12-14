@@ -4,6 +4,7 @@ import type { Message, TranslationContent } from "./types";
 import { extractMediaId } from "./mediaUtils";
 import { parseSkypeEmoji } from "./skypeEmoji";
 import { cleanDisplayName } from "./displayName";
+import { decodeXmlEntities } from "../../utils/xmlEntities";
 import { debugLog } from "../../utils/debug";
 import { extractQuote, type SkypeQuote } from "./quote";
 import { skypeConversationKind } from "./kind";
@@ -33,11 +34,17 @@ const nameKey = (id: string) => (cleanDisplayName(id) ?? id).toLowerCase();
 
 const namesCache = new WeakMap<Message[], Map<string, string>>();
 
+/** Something a person wrote or sent, whose display name is the one shown above it. */
+const isWrittenMessage = (messagetype: string) =>
+  messagetype === "Text" || messagetype.startsWith("RichText");
+
 /**
- * The name each person goes by in a conversation: the display name on their messages
- * (their newest one that has a name). A call record carries names of its own, which can
- * differ (a profile name, or an older one), so call lines use these instead and the same
- * person has one name throughout the conversation. Worked out once per conversation.
+ * The name each person goes by in a conversation: the display name on the messages they
+ * wrote or sent (their newest one that has a name). A call record carries names of its
+ * own, which can differ (a profile name, or an older one), so call lines use these
+ * instead and the same person has one name throughout the conversation. Calls, notices
+ * and other events are not asked: the name on one of those is not shown above anything,
+ * and may be the very name this is here to replace. Worked out once per conversation.
  */
 export function conversationNames(messages: Message[]): Map<string, string> {
   const cached = namesCache.get(messages);
@@ -45,6 +52,7 @@ export function conversationNames(messages: Message[]): Map<string, string> {
   const names = new Map<string, string>();
   for (const message of messages) {
     if (!message.from || !message.displayName) continue;
+    if (!isWrittenMessage(message.messagetype ?? "")) continue;
     const key = nameKey(message.from);
     if (names.has(key)) continue;
     const name = cleanDisplayName(message.displayName)?.trim();
@@ -610,7 +618,8 @@ function extractCallDetails(content: string): {
     if (!seenIdentities.has(identityKey)) {
       seenIdentities.add(identityKey);
       const nameMatch = partBody.match(CALL_EVENT_PATTERNS.Name);
-      const name = nameMatch?.[1] ?? "";
+      // As text: the record is XML, so "&amp;" in it is an ampersand in the name
+      const name = decodeXmlEntities(nameMatch?.[1] ?? "");
       participantData.push({
         identity,
         name: normaliseParticipantName(name, identity),

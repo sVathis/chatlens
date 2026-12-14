@@ -1,4 +1,18 @@
 import type { ProcessedMessage } from "../types/messages";
+import { decodeXmlEntities } from "./xmlEntities";
+
+const MARK_OPEN = '<mark style="background-color: rgba(255, 255, 0, 0.4); padding: 2px 0;">';
+/** A word with a tooltip that says what it stands for: `<abbr title="Label: value">`. */
+const ABBR = /<abbr title="([^"]*)">([\s\S]*?)<\/abbr>/g;
+
+/**
+ * What a tooltip holds besides its label: of "Name in the call record: Some Name", the
+ * name. It is part of the archive although it isn't on screen, so it is searchable.
+ */
+function tooltipValue(title: string): string {
+  const cut = title.indexOf(": ");
+  return cut < 0 ? title : title.slice(cut + 2);
+}
 
 /**
  * Strips HTML tags and returns plain text for searching.
@@ -13,7 +27,11 @@ function stripHtmlForSearch(html: string): string {
   }
 
   tempDiv.innerHTML = html;
-  return tempDiv.textContent || tempDiv.innerText || "";
+  const text = tempDiv.textContent || tempDiv.innerText || "";
+  const tooltips = [...tempDiv.querySelectorAll("abbr[title]")].map((abbr) =>
+    tooltipValue(abbr.getAttribute("title") ?? ""),
+  );
+  return tooltips.length ? [text, ...tooltips].join("\n") : text;
 }
 
 /**
@@ -59,6 +77,23 @@ export function filterMessages(
  */
 export function highlightSearchMatch(html: string, query: string): string {
   if (!query.trim() || !html) return html;
+  return highlightTooltipMatches(highlightVisibleMatches(html, query), query);
+}
+
+/**
+ * A word whose tooltip matches the search is highlighted whole: the match itself is in
+ * the tooltip, which can't be marked.
+ */
+function highlightTooltipMatches(html: string, query: string): string {
+  const searchQuery = query.trim().toLowerCase();
+  return html.replace(ABBR, (whole, title: string, shown: string) => {
+    if (shown.includes("<mark")) return whole;
+    if (!tooltipValue(decodeXmlEntities(title)).toLowerCase().includes(searchQuery)) return whole;
+    return `<abbr title="${title}">${MARK_OPEN}${shown}</mark></abbr>`;
+  });
+}
+
+function highlightVisibleMatches(html: string, query: string): string {
 
   const searchQuery = query.trim();
   const escapedQuery = searchQuery.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
