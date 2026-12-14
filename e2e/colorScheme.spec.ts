@@ -38,8 +38,15 @@ test("follows the browser's light or dark setting until the user chooses, and ca
   await choose("Dark");
   await shown().toHaveAttribute("data-mantine-color-scheme", "dark");
   expect(await bodyIsDark()).toBe(true);
-  // The browser's setting no longer matters, and the choice is kept across a reload
+  // The browser's setting no longer matters: it changes to dark and back to light, and
+  // the page stays dark throughout (were it following the browser, it would end light)
+  await page.emulateMedia({ colorScheme: "dark" });
+  await shown().toHaveAttribute("data-mantine-color-scheme", "dark");
   await page.emulateMedia({ colorScheme: "light" });
+  await page.waitForTimeout(300);
+  await shown().toHaveAttribute("data-mantine-color-scheme", "dark");
+  expect(await bodyIsDark()).toBe(true);
+  // And the choice is kept across a reload
   await page.reload();
   await shown().toHaveAttribute("data-mantine-color-scheme", "dark");
   await button.click();
@@ -59,4 +66,10 @@ test("follows the browser's light or dark setting until the user chooses, and ca
   await shown().toHaveAttribute("data-mantine-color-scheme", "light");
   await page.reload();
   await shown().toHaveAttribute("data-mantine-color-scheme", "light");
+  // What was kept across the reload is "match browser", not "light": the page still
+  // follows the browser when its setting changes
+  await page.emulateMedia({ colorScheme: "dark" });
+  await shown().toHaveAttribute("data-mantine-color-scheme", "dark");
+  await button.click();
+  await expect(page.getByRole("menuitem", { name: "Match browser" })).toHaveAttribute("aria-current", "true");
 });
