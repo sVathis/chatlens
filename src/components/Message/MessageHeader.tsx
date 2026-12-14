@@ -109,6 +109,7 @@ export function MessageHeader({
                 color="gray"
                 onClick={onLoadAll}
                 size="lg"
+                aria-label="Load all messages"
                 loading={isLoadingAll}
                 disabled={isLoadingAll}
               >
@@ -131,6 +132,7 @@ export function MessageHeader({
           )}
           <Tooltip label={roleSwapTooltip} position="bottom">
             <ActionIcon
+              aria-label={roleSwapTooltip}
               variant={swapped ? "filled" : "subtle"}
               color={swapped ? "blue" : "gray"}
               onClick={onRoleSwap}

@@ -3,7 +3,7 @@ import { ConversationList } from "../components/Conversation/ConversationList";
 import { MessageBubble } from "../components/Message/MessageBubble";
 import { getLook, skypeLook } from "../look";
 import { useAvatarStore } from "../look/avatarStore";
-import { formatSkypeDay, formatSkypeTime } from "../look/skype";
+import { formatSkypeDateTime, formatSkypeDay } from "../look/skype";
 import { useMessageStore } from "../store/messageStore";
 import type { ProcessedMessage } from "../types/messages";
 import { installLayout } from "./fixtures/layout";
@@ -78,8 +78,10 @@ describe("the Skype look", () => {
   });
 
   it("writes times and days the way Skype does", () => {
-    expect(formatSkypeTime(AT)).toBe("12:48 PM");
-    expect(formatSkypeTime(new Date(2023, 4, 24, 13, 12).toISOString())).toBe("1:12 PM");
+    // Every message carries its date with its time
+    expect(formatSkypeDateTime(AT)).toBe("24 May 2023, 12:48:00 PM");
+    expect(formatSkypeDateTime(new Date(2023, 4, 24, 13, 12).toISOString())).toBe("24 May 2023, 1:12:00 PM");
+    expect(formatSkypeDateTime("not a date")).toBe("");
     expect(formatSkypeDay(AT)).toBe("Wednesday, 24 May, 2023");
     expect(formatSkypeDay("not a date")).toBeNull();
   });
@@ -87,7 +89,7 @@ describe("the Skype look", () => {
   it("puts the picture, name and time above the first of someone else's messages", async () => {
     const bubble = await renderBubble({});
     await waitFor(() => bubble.querySelector("[data-skype-bubble]") !== null, "the bubble");
-    expect(bubble.querySelector("[data-skype-meta]")?.textContent).toBe("Synthetic Other, 12:48 PM");
+    expect(bubble.querySelector("[data-skype-meta]")?.textContent).toBe("Synthetic Other, 24 May 2023, 12:48:00 PM");
     const avatar = bubble.querySelector("[data-contact-avatar]")!;
     expect(avatar.textContent).toBe("SO");
     expect(avatar.hasAttribute("data-has-picture")).toBe(false);
@@ -105,7 +107,7 @@ describe("the Skype look", () => {
   it("shows only the time above the owner's messages, with no picture or smiley", async () => {
     const bubble = await renderBubble({ from: OWNER_ID, isOwner: true, displayName: "Synthetic Owner" });
     await waitFor(() => bubble.querySelector("[data-skype-bubble]") !== null, "the bubble");
-    expect(bubble.querySelector("[data-skype-meta]")?.textContent).toBe("12:48 PM");
+    expect(bubble.querySelector("[data-skype-meta]")?.textContent).toBe("24 May 2023, 12:48:00 PM");
     expect(bubble.querySelector("[data-contact-avatar]")).toBeNull();
     expect(bubble.querySelector("[data-skype-smiley]")).toBeNull();
   });
@@ -160,7 +162,7 @@ describe("the Skype look", () => {
     const at = new Date(2023, 4, 24, 13, 14, 37).toISOString();
     const later = await renderBubble({ timestamp: at }, false);
     const time = later.querySelector("[data-skype-time]")!;
-    expect(time.textContent).toBe("1:14 PM");
+    expect(time.textContent).toBe("24 May 2023, 1:14:37 PM");
     expect(time.getAttribute("datetime")).toBe(at);
     const full = later.querySelector("[data-skype-full-time]")!.getAttribute("title")!;
     expect(full).toMatch(/24 May 2023/);
@@ -188,7 +190,7 @@ describe("the Skype look", () => {
       </div>,
     );
     await waitFor(() => document.querySelector("[data-skype-row]") !== null, "the bubble");
-    expect(document.querySelector("[data-skype-meta]")!.textContent).toBe("Shown Name, 12:48 PM");
+    expect(document.querySelector("[data-skype-meta]")!.textContent).toBe("Shown Name, 24 May 2023, 12:48:00 PM");
     expect(document.querySelector("[data-contact-avatar]")!.textContent).toBe("SN");
 
     // A picture is kept by sender ID, so it follows the person whichever side they are on

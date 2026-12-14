@@ -1,4 +1,5 @@
 import { useMessageStore } from "../store/messageStore";
+import { navigateTo } from "./useDeepLinkNavigation";
 
 /**
  * What makes a quote a button that scrolls to the quoted message (on click, Enter or
@@ -7,8 +8,7 @@ import { useMessageStore } from "../store/messageStore";
 export function useQuoteJump(messageId: string | undefined) {
   const conversationId = useMessageStore((state) => state.selectedConversationId);
   if (!messageId || !conversationId) return {};
-  const jump = () =>
-    useMessageStore.getState().requestNavigation({ conversationId, messageId });
+  const jump = () => navigateTo({ conversationId, messageId });
   return {
     role: "button",
     tabIndex: 0,

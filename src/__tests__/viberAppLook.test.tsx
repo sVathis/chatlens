@@ -6,7 +6,7 @@ import type { ViberExport } from "../sources/viber/types";
 import { SESSION_AVATAR_PREFIX, type ChatExport } from "../model/chat";
 import { viberLook } from "../look";
 import { useAvatarStore } from "../look/avatarStore";
-import { formatViberTime } from "../look/viber";
+import { formatViberDateTime } from "../look/viber";
 import { useMessageStore } from "../store/messageStore";
 import { filterMessages } from "../utils/messageSearch";
 import { installLayout } from "./fixtures/layout";
@@ -143,7 +143,7 @@ describe("Viber messages on screen", () => {
     await renderBubbles(DIRECT);
     const received = bubble("101");
     expect(received.querySelector("[data-viber-bubble] [data-bubble-time]")?.textContent).toBe(
-      formatViberTime(new Date(1700000000000).toISOString()),
+      formatViberDateTime(new Date(1700000000000).toISOString()),
     );
     expect(received.querySelector("[data-viber-heart]")?.getAttribute("aria-hidden")).toBe("true");
 
@@ -172,7 +172,7 @@ describe("Viber messages on screen", () => {
     await renderBubbles(DIRECT);
     const call = document.querySelector<HTMLElement>("[data-viber-call]")!;
     expect(call.textContent).toContain("Call");
-    expect(call.querySelector("[data-call-time]")?.textContent).toMatch(/^\d{1,2}:\d\d [AP]M$/);
+    expect(call.querySelector("[data-call-time]")?.textContent).toMatch(/^\d{1,2} [A-Z][a-z]+ \d{4}, \d{1,2}:\d\d:\d\d [AP]M$/);
     expect(call.querySelector("svg")).not.toBeNull();
   });
 

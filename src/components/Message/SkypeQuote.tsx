@@ -1,6 +1,6 @@
 import { Box, Text } from "@mantine/core";
 import { IconArrowBackUp } from "@tabler/icons-react";
-import { formatSkypeFullTime, formatSkypeQuoteTime } from "../../look/skype";
+import { formatSkypeDateTime, formatSkypeFullTime } from "../../look/skype";
 import type { ProcessedMessage } from "../../types/messages";
 import { useQuoteJump } from "../../hooks/useQuoteJump";
 import { HighlightedText } from "./HighlightedText";
@@ -13,20 +13,18 @@ import { textMatchesSearch } from "../../utils/messageSearch";
  */
 export function SkypeQuote({
   quote,
-  replyTimestamp,
   searchQuery,
   standalone = false,
 }: {
   quote: NonNullable<ProcessedMessage["quote"]>;
-  /** When the reply was sent: the quote's time is written relative to it. */
-  replyTimestamp: string;
   /** Marks the parts of the quoted text that match the search. */
   searchQuery?: string;
   /** Not followed by the reply's text in the same bubble (a photo or file): no rule under it. */
   standalone?: boolean;
 }) {
   const jumpProps = useQuoteJump(quote.messageId);
-  const time = quote.timestamp ? formatSkypeQuoteTime(quote.timestamp, replyTimestamp) : "";
+  // The quoted message's own date and time (Skype's "Yesterday at…" means nothing later)
+  const time = quote.timestamp ? formatSkypeDateTime(quote.timestamp) : "";
   const meta = [quote.author, time].filter(Boolean).join(", ");
   const matchesSearch = textMatchesSearch(quote.text, searchQuery);
 

@@ -1,4 +1,6 @@
-import { Box, Text, Divider, Center, Loader, Group, Stack } from "@mantine/core";
+import { Box, Button, Text, Divider, Center, Loader, Group, Stack } from "@mantine/core";
+import { IconArrowRight } from "@tabler/icons-react";
+import { SKYPE_CONTENT_INSET } from "../../look/skype";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { MessageBubble } from "./MessageBubble";
@@ -35,11 +37,18 @@ interface MessageListProps {
   userDisplayName: string;
   scrollContainerRef: React.RefObject<HTMLDivElement>;
   searchQuery?: string;
+  /** The search hasn't covered the whole conversation yet: older messages are still loading. */
+  isSearchPending?: boolean;
   highlightedMessageIndex?: number;
   scrollRequest?: MessageScrollRequest | null;
   onScrollRequestComplete?: (requestId: number) => void;
   deepLinkHighlight?: DeepLinkHighlight | null;
   onCopyMessageLink?: (messageId: string) => Promise<boolean>;
+  /**
+   * Leaves the search and shows a found message where it is in the conversation, among
+   * the messages around it. Each search result gets a "Go to original" button for it.
+   */
+  onGoToOriginal?: (messageId: string) => void;
   /** A group or community conversation. */
   isGroup?: boolean;
 }
@@ -53,11 +62,13 @@ export function MessageList({
   userDisplayName,
   scrollContainerRef,
   searchQuery = "",
+  isSearchPending = false,
   highlightedMessageIndex,
   scrollRequest,
   onScrollRequestComplete,
   deepLinkHighlight,
   onCopyMessageLink,
+  onGoToOriginal,
   isGroup = false,
 }: MessageListProps) {
   const look = useLook();
@@ -159,6 +170,16 @@ export function MessageList({
   }
 
   if (searchQuery.trim() && filteredMessages.length === 0) {
+    if (isSearchPending) {
+      return (
+        <Center h="100%" data-search-pending>
+          <Group gap="xs">
+            <Loader size="xs" />
+            <Text c="dimmed">Searching the whole conversation…</Text>
+          </Group>
+        </Center>
+      );
+    }
     return (
       <Center h="100%">
         <Text c="dimmed">No messages found matching &quot;{searchQuery}&quot;</Text>
@@ -198,6 +219,10 @@ export function MessageList({
           const item = virtualItems[virtualRow.index];
           const isDate = item.type === "date";
           const message = item.content as ProcessedMessage;
+          // While searching, every message row is a result
+          const isSearchResult = !isDate && searchQuery.trim() !== "";
+          const isCentred =
+            !isDate && (message.type === "system" || message.type === "call" || message.type === "notice");
           const isDeepLinkTarget =
             !isDate && deepLinkHighlight?.messageId === message.id;
           const isFlashing =
@@ -295,6 +320,28 @@ export function MessageList({
                     isGroup={isGroup}
                     onCopyLink={onCopyMessageLink}
                   />
+                  {isSearchResult && onGoToOriginal && (
+                    // Under the result, on the side its bubble is on
+                    <Box
+                      pb={8}
+                      style={{
+                        display: "flex",
+                        justifyContent: isCentred ? "center" : message.isOwner ? "flex-end" : "flex-start",
+                        paddingLeft: isCentred || message.isOwner ? 16 : look.id === "skype" ? SKYPE_CONTENT_INSET : 16,
+                        paddingRight: 16,
+                      }}
+                    >
+                      <Button
+                        size="compact-xs"
+                        variant="subtle"
+                        data-go-to-original
+                        rightSection={<IconArrowRight size={12} />}
+                        onClick={() => onGoToOriginal(message.id)}
+                      >
+                        Go to original
+                      </Button>
+                    </Box>
+                  )}
                 </div>
               )}
             </div>

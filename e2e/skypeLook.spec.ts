@@ -90,9 +90,9 @@ test("shows a Skype chat like Skype, with a picture chosen for the contact", asy
 
   await expect(page.locator("[data-date-row]")).toHaveText("Wednesday, 24 May, 2023");
   await expect(page.locator("[data-skype-meta]")).toHaveText([
-    "Synthetic Other, 12:48 PM",
-    "12:57 PM",
-    "Synthetic Other, 1:12 PM",
+    "Synthetic Other, 24 May 2023, 12:48:00 PM",
+    "24 May 2023, 12:57:00 PM",
+    "Synthetic Other, 24 May 2023, 1:12:00 PM",
   ]);
   // Two runs of the other person's messages, each with one picture
   await expect(page.locator("[data-skype-row] [data-contact-avatar]")).toHaveCount(2);
@@ -186,10 +186,11 @@ test("keeps every message's time and readable media text in the Skype look", asy
   // and every bubble has its full date and time, to the second, on hover
   const second = page.locator("[data-skype-row]").nth(3);
   const time = second.locator("[data-skype-time]");
-  await expect(time).toHaveText("1:12 PM");
-  await expect(time).toHaveCSS("opacity", "0");
-  await second.hover();
+  // Always shown, with its date: a screenshot of any message says when it was sent
+  await expect(time).toHaveText("24 May 2023, 1:12:00 PM");
+  await expect(time).toBeVisible();
   await expect(time).toHaveCSS("opacity", "1");
+  await second.hover();
   // The copy-link button shows too, clear of the smiley and the time
   const link = second.locator(".chatlens-copy-link");
   await expect(link).toHaveCSS("opacity", "1");
@@ -248,7 +249,7 @@ test("shows a Skype reply with its quote on top, and jumps to the quoted message
   await expect(quote.locator("[data-quote-text]")).toHaveText(/^A synthetic earlier message of mine/);
   await expect(quote.locator("[data-quote-text]")).toHaveCSS("font-style", "italic");
   // The same day as the reply: the time alone
-  await expect(quote.locator("[data-quote-meta]")).toHaveText("Synthetic Owner, 8:00 AM");
+  await expect(quote.locator("[data-quote-meta]")).toHaveText("Synthetic Owner, 24 May 2023, 8:00:00 AM");
   // Only the reply is the message's text: none of the parts for old clients
   await expect(mine.locator("[data-skype-bubble]")).not.toContainText("<<<");
   await expect(mine.locator("[data-skype-bubble]")).not.toContainText(`[${seconds(8, 0)}]`);
@@ -261,7 +262,7 @@ test("shows a Skype reply with its quote on top, and jumps to the quoted message
   expect(spaceUnderQuote).toBeGreaterThan(20);
   await expect(quote).toHaveCSS("border-bottom-style", "solid");
   await expect(page.locator('[data-message-id="r2"] [data-quote-meta]')).toHaveText(
-    "Synthetic Owner, 6:37 PM",
+    "Synthetic Owner, 24 May 2023, 6:37:00 PM",
   );
   await page.screenshot({ path: testInfo.outputPath("skype-quotes.png") });
 
@@ -269,6 +270,10 @@ test("shows a Skype reply with its quote on top, and jumps to the quoted message
   await expect(page.locator('[data-message-id="q1"]')).toHaveCount(0);
   await quote.click();
   await expect(page.locator('[data-message-id="q1"]')).toBeInViewport();
+  // The jump is in the URL and in browser history, like any other navigation
+  await expect(page).toHaveURL(/messageId=q1$/);
+  await page.goBack();
+  await expect(page).not.toHaveURL(/messageId=q1/);
 });
 
 test("parsing a quote loads nothing it names, and a search match deep in a quote is visible", async ({ page }) => {
@@ -313,4 +318,30 @@ test("parsing a quote loads nothing it names, and a search match deep in a quote
   expect((await quote.boundingBox())!.height).toBeGreaterThan(cutHeight);
 
   expect(probed).toEqual([]);
+});
+
+test("a long message uses the width of a wide window", async ({ page }) => {
+  const long = Array.from({ length: 60 }, (_, i) => `synthetic word${i}`).join(" ");
+  const data = JSON.parse(exportJson);
+  data.conversations[0].MessageList = [
+    message("b", OWNER, "Synthetic Owner", at(12, 5), long),
+    message("a", OTHER, "Synthetic Other", at(12, 0), long),
+  ];
+  await page.setViewportSize({ width: 1900, height: 800 });
+  await page.goto(CHATLENS_E2E_BASE_URL);
+  await uploadInput(page).setInputFiles({ ...upload, buffer: Buffer.from(JSON.stringify(data)) });
+
+  await expect(page.locator("[data-skype-bubble]")).toHaveCount(2);
+  // Each bubble takes a share of the conversation pane, not a fixed number of pixels
+  const widths = await page.locator("[data-message-scroll-container]").evaluate((pane) => {
+    const share = (id: string) =>
+      pane.querySelector(`[data-message-id="${id}"] [data-skype-bubble]`)!.getBoundingClientRect().width /
+      pane.getBoundingClientRect().width;
+    return { other: share("a"), own: share("b") };
+  });
+  // Well beyond the 680px (under half of this pane) they used to stop at
+  expect(widths.other).toBeGreaterThan(0.6);
+  expect(widths.other).toBeLessThanOrEqual(0.8);
+  expect(widths.own).toBeGreaterThan(0.6);
+  expect(widths.own).toBeLessThanOrEqual(0.75);
 });

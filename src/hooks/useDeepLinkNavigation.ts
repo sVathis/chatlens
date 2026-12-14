@@ -209,19 +209,22 @@ export function useDeepLinkNavigation(): {
 }
 
 /**
- * Opens a conversation from a user action and records it in browser history, so Back
- * returns to the previously viewed conversation or linked message. Goes through
- * requestNavigation so the store's requested link keeps matching the URL.
+ * Goes to a conversation or a message in it from a user action (choosing a conversation,
+ * a quote, "Go to original" on a search result) and records it in browser history, so
+ * the URL always names what the store is showing: Back returns to what was shown before,
+ * and a reload or a newly loaded export opens the same place. Every in-app navigation
+ * goes through here; calling the store's requestNavigation alone would leave the URL
+ * behind.
  */
-export function useOpenConversation() {
-  const requestNavigation = useMessageStore((state) => state.requestNavigation);
+export function navigateTo(target: DeepLinkTarget) {
+  useMessageStore.getState().requestNavigation(target);
+  pushUrl(buildDeepLinkUrl(target, getAppBaseUrl()));
+}
 
+/** Opens a conversation from a user action (see navigateTo). */
+export function useOpenConversation() {
   return useCallback(
-    (conversationId: string) => {
-      const target = { conversationId, messageId: null };
-      requestNavigation(target);
-      pushUrl(buildDeepLinkUrl(target, getAppBaseUrl()));
-    },
-    [requestNavigation],
+    (conversationId: string) => navigateTo({ conversationId, messageId: null }),
+    [],
   );
 }
