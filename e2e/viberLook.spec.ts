@@ -16,18 +16,21 @@ const text = (from: "me" | "alice", time: number, body: string, extra: Partial<V
   text: body,
   ...extra,
 });
+// Three lines by its own line breaks, each too short to wrap in any font, so the height
+// of the quote panel that shows it doesn't depend on how the machine renders text
+const THREE_LINES = "A synthetic first line.\nA synthetic second line.\nA synthetic third line.";
 const messages: ViberMessage[] = [
   text("me", at(14, 32), "A synthetic message of mine that runs over two lines, so the bubble's width and its lines can be compared with Viber's.", { edited: true }),
   text("alice", at(14, 37), "Short synthetic reply."),
   text("alice", at(14, 37), "Another synthetic line."),
-  text("alice", at(14, 37), "A longer synthetic message from Alice, written to run over three lines of the quote panel when it is quoted in a reply, so that the panel's width, its padding and the height of its lines can be compared with Viber's."),
+  text("alice", at(14, 37), THREE_LINES),
 ];
 messages.push(
   text("me", at(14, 38), "Answering the short one.", {
     replyTo: { text: "Short synthetic reply.", messageId: messages[1].id },
   }),
   text("me", at(14, 38), "A synthetic answer to the long message, itself long enough to take up two lines under the quote panel.", {
-    replyTo: { text: "A longer synthetic message from Alice, written to run over three lines of the quote panel when it is quoted in a reply, so that the panel's width, its padding and the height of its lines can be compared with Viber's.", messageId: messages[3].id },
+    replyTo: { text: THREE_LINES, messageId: messages[3].id },
   }),
   text("alice", at(14, 39), "One more synthetic message from Alice."),
   { id: nextId++, timestamp: at(20, 37), peerId: 2, kind: "call" },
@@ -114,14 +117,23 @@ test("shows a Viber chat like Viber for desktop, with a picture chosen for the c
   await expect(panel).toHaveCSS("border-left-color", "rgb(50, 50, 50)");
   await expect(panel.locator("[data-quote-author]")).toHaveCSS("font-weight", "600");
   await expect(panel.locator("[data-quote-text]")).toHaveCSS("font-size", "16px");
-  const bubbleBox = (await longReply.boundingBox())!;
-  const panelBox = (await panel.boundingBox())!;
-  // (The bubble has a 1px border)
-  expect(Math.round(panelBox.x - bubbleBox.x)).toBe(11);
-  expect(Math.round(bubbleBox.x + bubbleBox.width - (panelBox.x + panelBox.width))).toBe(11);
-  expect(Math.round(panelBox.y - bubbleBox.y)).toBe(11);
-  // The author's line and three lines of text
-  expect(Math.round(panelBox.height)).toBe(4 * 24 + 18);
+  // The author's line and the quote's three lines (its own line breaks: see THREE_LINES)
+  await expect(panel.locator("[data-quote-text]")).toHaveText(THREE_LINES);
+  // The panel within its bubble. Both are measured in the same instant: the list may
+  // still be scrolling to its newest message, and two separate measurements would then
+  // be of different moments
+  const within = await longReply.evaluate((bubble) => {
+    const outer = bubble.getBoundingClientRect();
+    const inner = bubble.querySelector("[data-viber-quote]")!.getBoundingClientRect();
+    return {
+      left: Math.round(inner.left - outer.left),
+      right: Math.round(outer.right - inner.right),
+      top: Math.round(inner.top - outer.top),
+      height: Math.round(inner.height),
+    };
+  });
+  // 10px from the bubble's edges (plus its 1px border); the author's line and three of text
+  expect(within).toEqual({ left: 11, right: 11, top: 11, height: 4 * 24 + 18 });
   // The quoted message is in the chat: clicking the quote is how to get to it
   await expect(panel).toHaveAttribute("role", "button");
   await expect(panel).toHaveAttribute("data-quote-id", String(messages[3].id));
@@ -164,4 +176,60 @@ test("shows a Viber chat like Viber for desktop, with a picture chosen for the c
     "rgb(36, 71, 107)",
   );
   await page.screenshot({ path: testInfo.outputPath("viber-dark.png") });
+});
+
+test("a Viber quote takes you to the quoted message, by mouse and by keyboard", async ({ page }) => {
+  // Two quoted messages far up the chat, forty messages before the replies that quote them
+  const early = (id: number, minute: number, body: string): ViberMessage => ({
+    id,
+    timestamp: at(8, minute),
+    authorId: 2,
+    outgoing: false,
+    kind: "text",
+    text: body,
+  });
+  const filler: ViberMessage[] = Array.from({ length: 40 }, (_, i) => ({
+    id: 2000 + i,
+    timestamp: at(9, i),
+    authorId: i % 2 ? 1 : 2,
+    outgoing: i % 2 === 1,
+    kind: "text",
+    text: `Synthetic filler ${i}`,
+  }));
+  const replyTo = (id: number, minute: number, quoted: ViberMessage): ViberMessage => ({
+    id,
+    timestamp: at(18, minute),
+    authorId: 1,
+    outgoing: true,
+    kind: "text",
+    text: `Synthetic reply ${id}`,
+    replyTo: { text: quoted.text, messageId: quoted.id },
+  });
+  const first = early(1001, 0, "The first quoted message");
+  const second = early(1002, 1, "The second quoted message");
+  const chat = structuredClone(data);
+  chat.chats[0].messages = [first, second, ...filler, replyTo(3001, 0, first), replyTo(3002, 1, second)];
+
+  await page.goto(CHATLENS_E2E_BASE_URL);
+  await uploadInput(page).setInputFiles({ ...upload, buffer: Buffer.from(JSON.stringify(chat)) });
+  const row = (id: number) => page.locator(`[data-message-id="${id}"]`);
+  const quoteOf = (id: number) => row(id).locator("[data-viber-quote]");
+  await expect(quoteOf(3002)).toBeVisible();
+  // The chat opens at its newest messages: the quoted ones aren't even rendered
+  await expect(row(1001)).toHaveCount(0);
+  await expect(row(1002)).toHaveCount(0);
+
+  // By mouse
+  await quoteOf(3002).click();
+  await expect(row(1002)).toBeInViewport();
+  await expect(row(1002)).toContainText("The second quoted message");
+
+  // Back at the replies, by keyboard: the quote is focusable, and Enter activates it
+  await page.locator("[data-message-scroll-container]").evaluate((el) => el.scrollTo(0, el.scrollHeight));
+  await expect(quoteOf(3001)).toBeVisible();
+  await quoteOf(3001).focus();
+  await expect(quoteOf(3001)).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(row(1001)).toBeInViewport();
+  await expect(row(1001)).toContainText("The first quoted message");
 });

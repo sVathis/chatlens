@@ -253,9 +253,12 @@ test("shows a Skype reply with its quote on top, and jumps to the quoted message
   await expect(mine.locator("[data-skype-bubble]")).not.toContainText("<<<");
   await expect(mine.locator("[data-skype-bubble]")).not.toContainText(`[${seconds(8, 0)}]`);
   // The quote is above the reply, with a rule under it
-  const quoteBox = (await quote.boundingBox())!;
-  const bubbleBox = (await mine.locator("[data-skype-bubble]").boundingBox())!;
-  expect(quoteBox.y + quoteBox.height).toBeLessThan(bubbleBox.y + bubbleBox.height - 20);
+  // (Measured together, in case the list is still scrolling)
+  const spaceUnderQuote = await mine.locator("[data-skype-bubble]").evaluate((bubble) => {
+    const inner = bubble.querySelector("[data-skype-quote]")!.getBoundingClientRect();
+    return bubble.getBoundingClientRect().bottom - inner.bottom;
+  });
+  expect(spaceUnderQuote).toBeGreaterThan(20);
   await expect(quote).toHaveCSS("border-bottom-style", "solid");
   await expect(page.locator('[data-message-id="r2"] [data-quote-meta]')).toHaveText(
     "Synthetic Owner, 6:37 PM",
