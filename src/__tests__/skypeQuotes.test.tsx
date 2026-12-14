@@ -1,6 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { MessageBubble } from "../components/Message/MessageBubble";
-import { formatSkypeQuoteTime } from "../look/skype";
 import { getMessagePreview, processMessages } from "../sources/skype/messageProcessor";
 import { extractQuote } from "../sources/skype/quote";
 import type { Message } from "../sources/skype/types";
@@ -115,19 +114,6 @@ describe("a Skype reply in the viewer's model", () => {
   });
 });
 
-describe("the time under a Skype quote", () => {
-  const at = (day: number, hour: number, minute: number) => new Date(2023, 4, day, hour, minute).toISOString();
-
-  it("is relative to the reply: the time, 'Yesterday at', or the date", () => {
-    expect(formatSkypeQuoteTime(at(24, 18, 26), at(24, 18, 51))).toBe("6:26 PM");
-    expect(formatSkypeQuoteTime(at(23, 18, 26), at(24, 18, 51))).toBe("Yesterday at 6:26 PM");
-    // Just before midnight and just after it are still a day apart
-    expect(formatSkypeQuoteTime(at(23, 23, 59), at(24, 0, 1))).toBe("Yesterday at 11:59 PM");
-    expect(formatSkypeQuoteTime(at(20, 18, 26), at(24, 18, 51))).toBe("20 May 2023, 6:26 PM");
-    expect(formatSkypeQuoteTime("not a date", at(24, 18, 51))).toBe("");
-  });
-});
-
 describe("a Skype reply on screen", () => {
   async function render(messages: Message[]) {
     const [shown] = processMessages(messages, OWNER_ID);
@@ -141,7 +127,8 @@ describe("a Skype reply on screen", () => {
     const quote = await render([message("200", OTHER_ID, reply("Quoted words", "The answer"))]);
     expect(quote.querySelector("[data-quote-text]")?.textContent).toBe("Quoted words");
     expect(quote.querySelector("[data-quote-meta]")?.textContent).toBe(
-      "Synthetic Owner, Yesterday at 6:26 PM",
+      // The quoted message's own date and time, whenever the reply was sent
+      "Synthetic Owner, 23 May 2023, 6:26:00 PM",
     );
     const bubble = document.querySelector("[data-skype-bubble]")!;
     expect(bubble.textContent).toContain("The answer");

@@ -9,8 +9,8 @@ import {
   VIBER_META_COLOR,
   VIBER_QUOTE_OTHER,
   VIBER_QUOTE_OWN,
+  formatViberDateTime,
   formatViberFullTime,
-  formatViberTime,
 } from "../../look/viber";
 import { MESSAGE_TEXT_STYLE } from "../../constants/messageBubble";
 import { highlightSearchMatch } from "../../utils/messageSearch";
@@ -50,7 +50,7 @@ function BubbleTime({
       style={{ lineHeight: "18px", whiteSpace: "nowrap", color: VIBER_META_COLOR }}
     >
       {edited && <span data-edited>Edited </span>}
-      {formatViberTime(timestamp)}
+      {formatViberDateTime(timestamp)}
       {reply && (
         <IconArrowBackUp
           size={15}
@@ -164,7 +164,7 @@ function CallPill({
         <Box style={{ minWidth: 0 }}>
           <Text fz={16} lh="22px" c="#ffffff" dangerouslySetInnerHTML={{ __html: html }} />
           <Text fz={13} lh="18px" c="#ffffff" data-call-time>
-            {formatViberTime(timestamp)}
+            {formatViberDateTime(timestamp)}
           </Text>
         </Box>
         <Box
@@ -351,7 +351,9 @@ export function ViberMessageBubble({
         <Stack
           gap={0}
           align={isOwner ? "flex-end" : "flex-start"}
-          style={{ minWidth: 0, maxWidth: "min(75%, 680px)" }}
+          // A share of the pane, with no fixed limit: on a wide window a long message
+          // takes fewer lines, so more of it fits in one screenshot
+          style={{ minWidth: 0, maxWidth: "75%" }}
         >
           {!isOwner && showSender && isGroup && name && (
             <Text size="xs" fw={600} mb={3} ml={4} data-sender-name style={{ color }}>

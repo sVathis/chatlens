@@ -17,12 +17,11 @@ import {
   SKYPE_AVATAR_SIZE as AVATAR_SIZE,
   SKYPE_FONT,
   SKYPE_META_COLOR as META_COLOR,
+  formatSkypeDateTime,
   formatSkypeFullTime,
-  formatSkypeTime,
 } from "../../look/skype";
-import "../../styles/skypeLook.css";
 
-/** "Name, 12:48 PM" above other people's messages, "12:57 PM" above the owner's. */
+/** "Name, 24 May 2023, 12:48 PM" above other people's messages; the date and time above the owner's. */
 function MetaLine({
   name,
   timestamp,
@@ -34,7 +33,7 @@ function MetaLine({
   edited?: boolean;
   isOwner: boolean;
 }) {
-  const time = formatSkypeTime(timestamp);
+  const time = formatSkypeDateTime(timestamp);
   return (
     <Text
       fz={12}
@@ -119,7 +118,6 @@ export function SkypeMessageBubble(props: MessageBubbleProps) {
           >
             <SkypeQuote
               quote={message.quote}
-              replyTimestamp={message.timestamp}
               searchQuery={searchQuery}
               standalone
             />
@@ -166,7 +164,6 @@ export function SkypeMessageBubble(props: MessageBubbleProps) {
         {message.quote && (
           <SkypeQuote
             quote={message.quote}
-            replyTimestamp={message.timestamp}
             searchQuery={searchQuery}
           />
         )}
@@ -196,18 +193,17 @@ export function SkypeMessageBubble(props: MessageBubbleProps) {
         </Text>
       )}
       {!showSender && (
-        // Later messages of a run have no header, so their time shows beside them on
-        // hover or focus, like Skype's (screen readers always read it)
+        // Later messages of a run have no header, so their date and time are beside them:
+        // always shown, so that a screenshot of any message says when it was sent
         <Text
           component="time"
           dateTime={message.timestamp}
           fz={11}
-          className="chatlens-skype-hover-time"
           data-skype-time
           title={fullTime}
           style={{ color: META_COLOR, flexShrink: 0, marginTop: 4, whiteSpace: "nowrap" }}
         >
-          {formatSkypeTime(message.timestamp)}
+          {formatSkypeDateTime(message.timestamp)}
         </Text>
       )}
     </>
@@ -241,7 +237,6 @@ export function SkypeMessageBubble(props: MessageBubbleProps) {
       pl={16}
       pr={16}
       data-skype-row
-      className="chatlens-skype-row"
       style={{ fontFamily: SKYPE_FONT }}
     >
       <Box
@@ -262,7 +257,9 @@ export function SkypeMessageBubble(props: MessageBubbleProps) {
         <Stack
           gap={0}
           align={isOwner ? "flex-end" : "flex-start"}
-          style={{ minWidth: 0, maxWidth: isOwner ? "min(75%, 680px)" : "min(80%, 680px)" }}
+          // A share of the pane, with no fixed limit: on a wide window a long message
+          // takes fewer lines, so more of it fits in one screenshot
+          style={{ minWidth: 0, maxWidth: isOwner ? "75%" : "80%" }}
         >
           {showSender && (
             <MetaLine

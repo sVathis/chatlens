@@ -14,7 +14,13 @@ export const VIBER_QUOTE_OTHER = "light-dark(#f0eff4, #3a3a40)";
 export const VIBER_CALL_PILL = "light-dark(#757477, #3a3a40)";
 export const VIBER_CALL_ICON = "light-dark(#5a595c, #55555c)";
 
-const TIME = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", hour12: true });
+// To the second: the times are kept as a record of when each message was sent
+const TIME = new Intl.DateTimeFormat("en-US", {
+  hour: "numeric",
+  minute: "2-digit",
+  second: "2-digit",
+  hour12: true,
+});
 const FULL = new Intl.DateTimeFormat("en-GB", {
   weekday: "long",
   day: "numeric",
@@ -26,10 +32,16 @@ const FULL = new Intl.DateTimeFormat("en-GB", {
   hour12: true,
 });
 
-/** The time in a bubble, as Viber shows it: "2:37 PM". */
-export function formatViberTime(timestamp: string): string {
+const DAY = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long", year: "numeric" });
+
+/**
+ * The date and time in a bubble: "24 May 2023, 2:37:05 PM". Viber shows the time alone, with
+ * the date in a pill further up the chat; an archive is read and screenshot a few
+ * messages at a time, so every message carries its own date.
+ */
+export function formatViberDateTime(timestamp: string): string {
   const date = new Date(timestamp);
-  return Number.isNaN(date.getTime()) ? "" : TIME.format(date);
+  return Number.isNaN(date.getTime()) ? "" : `${DAY.format(date)}, ${TIME.format(date)}`;
 }
 
 /** A message's full date and time, to the second, for its tooltip. */
