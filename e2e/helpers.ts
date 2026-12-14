@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import type { DeepLinkTarget } from "../src/utils/deepLink";
 
 // Built like tools/chatlens_links.py does (base URL kept byte for byte, IDs in the
@@ -41,4 +41,11 @@ export async function uploadFolder(page: Page, folder: string) {
   // A call left hanging fails when the page closes: that's expected, not a test failure
   upload.catch(() => {});
   await Promise.race([upload, page.locator("[data-conversation-id]").first().waitFor()]);
+}
+
+/** Whether two elements' boxes on screen overlap. */
+export async function overlaps(a: Locator, b: Locator): Promise<boolean> {
+  const [x, y] = [await a.boundingBox(), await b.boundingBox()];
+  if (!x || !y) throw new Error("An element has no box");
+  return x.x < y.x + y.width && y.x < x.x + x.width && x.y < y.y + y.height && y.y < x.y + x.height;
 }

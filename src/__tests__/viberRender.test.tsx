@@ -82,7 +82,9 @@ describe("Viber messages on screen", () => {
     await waitFor(() => bubble("102") !== null, "the bubbles");
 
     const reply = bubble("102");
-    expect(reply.querySelector("[data-quote]")?.textContent).toBe("Hello there");
+    // The quoted message is in the chat, so the quote says whose it is
+    expect(reply.querySelector("[data-quote-author]")?.textContent).toBe("Alice Example");
+    expect(reply.querySelector("[data-quote]")?.querySelector("[data-quote-author] + *")?.textContent).toBe("Hello there");
     expect(reply.querySelector("[data-quote]")?.getAttribute("data-quote-id")).toBe("101");
     expect(reply.textContent).toContain("Hi Alice!");
 
@@ -113,7 +115,7 @@ describe("Viber messages on screen", () => {
   it("marks an edited message and a forwarded one", async () => {
     renderChat(loadExport(), DIRECT);
     await waitFor(() => bubble("103") !== null, "the bubbles");
-    expect(bubble("103").querySelector("[data-edited]")?.textContent).toContain("edited");
+    expect(bubble("103").querySelector("[data-edited]")?.textContent).toBe("Edited ");
     expect(bubble("101").querySelector("[data-edited]")).toBeNull();
     expect(bubble("112").querySelector("[data-forwarded]")?.textContent).toBe("Forwarded");
     expect(bubble("112").textContent).toContain("Forwarded text");
@@ -232,7 +234,8 @@ describe("a Viber export in the viewer", () => {
 
     expect(rowOf("201")!.textContent).toContain("Bob Example");
     expect(rowOf("201")!.textContent).toContain("Who is in?");
-    expect(rowOf("202")!.querySelector("[data-quote]")?.textContent).toBe("Who is in?");
+    expect(rowOf("202")!.querySelector("[data-quote-author]")?.textContent).toBe("Bob Example");
+    expect(rowOf("202")!.querySelector("[data-quote]")?.querySelector("[data-quote-author] + *")?.textContent).toBe("Who is in?");
     expect(rowOf("203")!.textContent).toContain("Alice Example");
     expect(rowOf("203")!.querySelector("[data-edited]")).not.toBeNull();
     // The owner's messages carry no name

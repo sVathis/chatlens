@@ -1,0 +1,143 @@
+import { expect, test } from "@playwright/test";
+import { crc32, deflateSync } from "node:zlib";
+import { CHATLENS_E2E_BASE_URL } from "../playwright.config";
+import type { ViberExport, ViberMessage } from "../src/sources/viber/types";
+import { overlaps, uploadInput } from "./helpers";
+
+// A synthetic Viber export: one chat laid out like a typical exchange. No real content.
+const at = (h: number, m: number) => new Date(2023, 4, 24, h, m).getTime();
+let nextId = 1;
+const text = (from: "me" | "alice", time: number, body: string, extra: Partial<ViberMessage> = {}) => ({
+  id: nextId++,
+  timestamp: time,
+  authorId: from === "me" ? 1 : 2,
+  outgoing: from === "me",
+  kind: "text",
+  text: body,
+  ...extra,
+});
+const messages: ViberMessage[] = [
+  text("me", at(14, 32), "A synthetic message of mine that runs over two lines, so the bubble's width and its lines can be compared with Viber's.", { edited: true }),
+  text("alice", at(14, 37), "Short synthetic reply."),
+  text("alice", at(14, 37), "Another synthetic line."),
+];
+messages.push(
+  text("me", at(14, 38), "Answering the short one.", {
+    replyTo: { text: "Short synthetic reply.", messageId: messages[1].id },
+  }),
+  text("alice", at(14, 39), "One more synthetic message from Alice."),
+  { id: nextId++, timestamp: at(20, 37), peerId: 2, kind: "call" },
+);
+const data: ViberExport = {
+  format: "viberpc-export",
+  version: 1,
+  exportedAt: "2024-01-01T00:00:00Z",
+  self: { contactIds: [1], name: "Me Synthetic", number: "+10000000001" },
+  contacts: {
+    "1": { name: "Me Synthetic", number: "+10000000001" },
+    "2": { name: "Alice Example", number: "+10000000002" },
+  },
+  chats: [{ id: 10, title: "Alice Example (+10000000002)", type: "direct", memberIds: [2], messages }],
+};
+const upload = {
+  name: "viber_export.json",
+  mimeType: "application/json",
+  buffer: Buffer.from(JSON.stringify(data)),
+};
+
+/** A small striped PNG, to stand for a profile picture. */
+function picture(size = 32): Buffer {
+  const chunk = (type: string, body: Buffer) => {
+    const length = Buffer.alloc(4);
+    length.writeUInt32BE(body.length);
+    const typed = Buffer.concat([Buffer.from(type, "ascii"), body]);
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(crc32(typed));
+    return Buffer.concat([length, typed, crc]);
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(size, 0);
+  header.writeUInt32BE(size, 4);
+  header.set([8, 2, 0, 0, 0], 8);
+  const colours = [[157, 129, 137], [218, 203, 190], [94, 80, 63], [174, 196, 190]];
+  const rows: number[] = [];
+  for (let y = 0; y < size; y++) {
+    rows.push(0);
+    for (let x = 0; x < size; x++) rows.push(...colours[Math.floor((x + 2 * y) / 7) % colours.length]);
+  }
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk("IHDR", header),
+    chunk("IDAT", deflateSync(Buffer.from(rows))),
+    chunk("IEND", Buffer.alloc(0)),
+  ]);
+}
+
+test("shows a Viber chat like Viber for desktop, with a picture chosen for the contact", async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1400, height: 820 });
+  await page.goto(CHATLENS_E2E_BASE_URL);
+  await uploadInput(page).setInputFiles(upload);
+  await expect(page.locator("[data-viber-row]")).toHaveCount(5);
+
+  // Header: the person's initials (no picture yet), name and number
+  const header = page.locator("[data-message-header]");
+  await expect(header.locator("[data-header-title]")).toHaveText("Alice Example");
+  await expect(header.locator("[data-header-subtitle]")).toHaveText("+10000000002");
+  await expect(header).toHaveCSS("background-color", "rgb(255, 255, 255)");
+
+  // Viber's colours: off-white page, white bubbles for Alice, light blue for mine
+  const bubbles = page.locator("[data-viber-bubble]");
+  await expect(bubbles.nth(0)).toHaveCSS("background-color", "rgb(224, 238, 252)");
+  await expect(bubbles.nth(1)).toHaveCSS("background-color", "rgb(255, 255, 255)");
+  await expect(page.locator("[data-message-scroll-container]")).toHaveCSS(
+    "background-color",
+    "rgb(250, 248, 249)",
+  );
+  // The time inside each bubble, "Edited" on the edited one, and a heart beside each
+  await expect(bubbles.nth(0).locator("[data-bubble-time]")).toHaveText("Edited 2:32 PM");
+  await expect(page.locator("[data-viber-heart]")).toHaveCount(5);
+  // My reply quotes Alice, by name, in a darker blue panel, with the reply arrow
+  const reply = bubbles.nth(3);
+  await expect(reply.locator("[data-quote-author]")).toHaveText("Alice Example");
+  await expect(reply.locator("[data-quote]")).toHaveCSS("background-color", "rgb(204, 227, 249)");
+  await expect(reply.locator("[data-reply-mark]")).toBeVisible();
+  // The call: a grey pill with white text that can be read
+  const call = page.locator("[data-viber-call]");
+  await expect(call).toContainText("Call with Alice Example");
+  await expect(call.locator("[data-call-time]")).toHaveText("8:37 PM");
+  await expect(call).toHaveCSS("background-color", "rgb(117, 116, 119)");
+  await page.screenshot({ path: testInfo.outputPath("viber-initials.png") });
+
+  // On hover, the copy-link button shows in a place of its own, clear of the heart, for
+  // other people's messages and mine
+  for (const row of [page.locator("[data-viber-row]").nth(1), page.locator("[data-viber-row]").nth(0)]) {
+    await row.hover();
+    const link = row.locator(".chatlens-copy-link");
+    await expect(link).toHaveCSS("opacity", "1");
+    expect(await overlaps(link, row.locator("[data-viber-heart]"))).toBe(false);
+    expect(await overlaps(link, row.locator("[data-viber-bubble]"))).toBe(false);
+  }
+  await page.mouse.move(0, 0);
+
+  // Choose a picture through the header's avatar
+  await header.getByRole("button", { name: "Picture of Alice Example" }).click();
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("menuitem", { name: "Choose picture…" }).click();
+  await (await chooser).setFiles({ name: "face.png", mimeType: "image/png", buffer: picture() });
+  // In the header and on her chat in the list
+  await expect(page.locator("[data-contact-avatar][data-has-picture]")).toHaveCount(2);
+  await expect(header.locator("[data-contact-avatar] img")).toBeVisible();
+  await page.mouse.move(0, 0);
+  await page.screenshot({ path: testInfo.outputPath("viber-picture.png") });
+
+  // Still there after a reload, in the dark scheme too
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.reload();
+  await uploadInput(page).setInputFiles(upload);
+  await expect(page.locator("[data-contact-avatar][data-has-picture]")).toHaveCount(2);
+  await expect(page.locator("[data-viber-bubble]").nth(0)).toHaveCSS(
+    "background-color",
+    "rgb(36, 71, 107)",
+  );
+  await page.screenshot({ path: testInfo.outputPath("viber-dark.png") });
+});

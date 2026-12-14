@@ -32,7 +32,7 @@ export interface Look {
   /** The selected row in the conversation list. */
   selectedRow: string;
   bubbleRadius: number;
-  /** Initials avatars beside other people's messages in group chats. */
+  /** Pictures beside other people's messages in group chats. */
   groupAvatars: boolean;
   /** Time inside the bubble (clock time only) instead of under it. */
   timeInBubble: boolean;
@@ -80,24 +80,31 @@ const VIBER_PALETTE: MantineColorsTuple = [
   "#4a39a6",
 ];
 
-const viberBubble = "light-dark(#e6e1ff, #5d4fcf)";
+const viberOwnBubble = "light-dark(#e0eefc, #24476b)";
+const viberOtherBubble = "light-dark(#ffffff, #2a2a2e)";
+const viberText = "light-dark(#333333, #f2f2f2)";
 
+/**
+ * Viber for desktop's look: an off-white page, white bubbles for other people and light
+ * blue ones for the owner, the time inside each bubble, a heart button beside it, and
+ * Viber's purple for selection and controls.
+ */
 export const viberLook: Look = {
   id: "viber",
   accent: "#7360f2",
-  chatBackground: "light-dark(#f4f2fc, #1c1b24)",
-  ownBubble: viberBubble,
-  ownText: "light-dark(#1f1a45, #ffffff)",
-  otherBubble: "light-dark(#ffffff, #2e2d3a)",
-  otherText: "light-dark(#1f1a45, #f1effb)",
-  mediaOwn: viberBubble,
-  mediaOther: "light-dark(#ffffff, #2e2d3a)",
-  mediaOwnText: "white",
-  mediaOtherText: "dimmed",
-  mediaOtherLink: "var(--mantine-color-blue-4)",
-  quoteBar: "#7360f2",
-  selectedRow: "light-dark(#ece8ff, #2e2d3a)",
-  bubbleRadius: 18,
+  chatBackground: "light-dark(#faf8f9, #17171a)",
+  ownBubble: viberOwnBubble,
+  ownText: viberText,
+  otherBubble: viberOtherBubble,
+  otherText: viberText,
+  mediaOwn: viberOwnBubble,
+  mediaOther: viberOtherBubble,
+  mediaOwnText: viberText,
+  mediaOtherText: "light-dark(#5f6368, #b8bcc2)",
+  mediaOtherLink: "light-dark(#5b4bd6, #b1a6ff)",
+  quoteBar: "light-dark(#323232, #d0d0d0)",
+  selectedRow: "light-dark(#eef2f8, #2a2a2e)",
+  bubbleRadius: 16,
   groupAvatars: true,
   timeInBubble: true,
   datePill: true,

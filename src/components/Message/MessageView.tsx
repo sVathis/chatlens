@@ -10,6 +10,7 @@ import {
 } from "react";
 import { useMessageStore, useExportData } from "../../store/messageStore";
 import { MessageHeader } from "./MessageHeader";
+import { conversationAvatarKey, personAvatarKey } from "../../look/avatarKeys";
 import {
   MessageList,
   type DeepLinkHighlight,
@@ -87,10 +88,13 @@ export function MessageView() {
     activeTarget?.status === "pending" ? activeTarget.requestId : null;
 
   const userDisplayName = useMemo(() => {
-    return exportData?.ownerId
-      ? source.displayName(exportData.ownerId) || "You"
-      : "You";
-  }, [exportData?.ownerId, source]);
+    if (!exportData?.ownerId) return "You";
+    return (
+      exportData.people?.[exportData.ownerId]?.name ||
+      source.displayName(exportData.ownerId) ||
+      "You"
+    );
+  }, [exportData?.ownerId, exportData?.people, source]);
 
   const conversationDisplayName = useMemo(() => {
     if (!conversation?.id) return "";
@@ -435,6 +439,21 @@ export function MessageView() {
     <Stack gap={0} h="100%">
       <MessageHeader
         title={headerTitle}
+        // Name, number and picture are all the same person's: the owner's when the roles
+        // are swapped, else the other person's (or the chat's own picture for a group)
+        subtitle={
+          (swapped
+            ? exportData?.people?.[exportData.ownerId]
+            : conversation.contactId
+              ? exportData?.people?.[conversation.contactId]
+              : undefined
+          )?.number
+        }
+        avatarId={
+          swapped && exportData
+            ? personAvatarKey(exportData, exportData.ownerId)
+            : conversationAvatarKey(exportData, conversation)
+        }
         swapped={swapped}
         onRoleSwap={handleRoleSwap}
         onMediaGallery={handleOpenMediaGallery}

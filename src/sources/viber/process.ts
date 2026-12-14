@@ -55,6 +55,7 @@ function processMessage(
   if (replyTo && (replyTo.text || replyTo.messageId)) {
     shown.quote = { text: replyTo.text ?? "" };
     if (replyTo.messageId) shown.quote.messageId = replyTo.messageId;
+    if (replyTo.author) shown.quote.author = replyTo.author;
   }
   if (message.edited) shown.edited = true;
   if (message.forwarded) shown.forwarded = true;

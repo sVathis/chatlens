@@ -1,0 +1,393 @@
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { MessageBubble } from "../components/Message/MessageBubble";
+import { processForDisplay } from "../sources";
+import { viberSource } from "../sources/viber";
+import type { ViberExport } from "../sources/viber/types";
+import { SESSION_AVATAR_PREFIX, type ChatExport } from "../model/chat";
+import { viberLook } from "../look";
+import { useAvatarStore } from "../look/avatarStore";
+import { formatViberTime } from "../look/viber";
+import { useMessageStore } from "../store/messageStore";
+import { installLayout } from "./fixtures/layout";
+import { renderApp, renderInApp, unmountApp, waitFor } from "./fixtures/renderApp";
+import sample from "./fixtures/viberSample.json";
+
+const initialState = useMessageStore.getState();
+const initialAvatars = useAvatarStore.getState();
+let uninstallLayout: () => void;
+const createObjectURL = URL.createObjectURL;
+const revokeObjectURL = URL.revokeObjectURL;
+let urlCount = 0;
+
+beforeAll(() => {
+  (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = false;
+  uninstallLayout = installLayout();
+  URL.createObjectURL = () => `blob:synthetic/${++urlCount}`;
+  URL.revokeObjectURL = () => {};
+});
+afterAll(() => {
+  uninstallLayout();
+  URL.createObjectURL = createObjectURL;
+  URL.revokeObjectURL = revokeObjectURL;
+});
+beforeEach(() => {
+  useMessageStore.setState(initialState, true);
+  useAvatarStore.setState({ ...initialAvatars, urls: {}, unsaved: {}, loaded: false }, true);
+  window.history.replaceState(null, "", "/");
+});
+afterEach(unmountApp);
+
+const DIRECT = "viber:10";
+const GROUP = "viber:20";
+const COMMUNITY = "viber:30";
+// Where the sample's people's pictures are kept: by phone number
+const ALICE = "viber:tel:+10000000002";
+const BOB = "viber:tel:+10000000003";
+const ME = "viber:tel:+10000000001";
+
+function loadExport(change?: (data: ViberExport) => void): ChatExport {
+  const data = structuredClone(sample) as unknown as ViberExport;
+  change?.(data);
+  const chat = viberSource.fromJson(data);
+  // The sticker's image, so it shows as a sticker
+  chat.mediaFiles = new Map([["media/stickers/00040103.png", new File(["x"], "00040103.png")]]);
+  return chat;
+}
+
+/** A chat's messages as bubbles, without the virtualised list. */
+async function renderBubbles(conversationId: string, change?: (data: ViberExport) => void) {
+  const chat = loadExport(change);
+  useMessageStore.getState().setExportData(chat);
+  const conversation = chat.conversations.find((c) => c.id === conversationId)!;
+  const messages = processForDisplay(
+    viberSource,
+    conversation.messages,
+    { ownerId: chat.ownerId, swapped: false, mediaFiles: chat.mediaFiles },
+    conversation.reactions,
+  );
+  const isGroup = conversation.kind === "group" || conversation.kind === "community";
+  renderInApp(
+    <div>
+      {messages.map((message) => (
+        <div key={message.id} data-bubble-for={message.id}>
+          <MessageBubble message={message} showSender showTimestamp isGroup={isGroup} />
+        </div>
+      ))}
+    </div>,
+  );
+  await waitFor(() => document.querySelector("[data-bubble-for]") !== null, "the bubbles");
+}
+const bubble = (id: string) => document.querySelector<HTMLElement>(`[data-bubble-for="${id}"]`)!;
+
+describe("the Viber look's colours", () => {
+  it("are Viber for desktop's: off-white page, white and light blue bubbles", () => {
+    expect(viberLook.chatBackground).toContain("#faf8f9");
+    expect(viberLook.otherBubble).toContain("#ffffff");
+    expect(viberLook.ownBubble).toContain("#e0eefc");
+    // Text on the owner's media is dark now that their bubble is light
+    expect(viberLook.mediaOwnText).not.toBe("white");
+    expect(viberLook.accent).toBe("#7360f2");
+  });
+});
+
+describe("a direct Viber chat in the shared model", () => {
+  it("knows the other person of a direct chat, and a group or community has none", () => {
+    const chat = loadExport();
+    const byId = (id: string) => chat.conversations.find((c) => c.id === id)!;
+    expect(byId(DIRECT).contactId).toBe("viber:2");
+    expect(chat.people?.["viber:2"]).toEqual({
+      name: "Alice Example",
+      number: "+10000000002",
+      avatarKey: ALICE,
+    });
+    expect(chat.people?.["viber:self"]).toMatchObject({ name: "Me Synthetic", number: "+10000000001" });
+    expect(byId(GROUP).contactId).toBeUndefined();
+    expect(byId(COMMUNITY).contactId).toBeUndefined();
+  });
+
+  it("names the owner as the author of a quote of their own message", () => {
+    const chat = loadExport((data) => {
+      const direct = data.chats.find((c) => c.id === 10)!;
+      const own = direct.messages.find((m) => m.outgoing)!;
+      direct.messages.push({
+        id: 199,
+        timestamp: own.timestamp + 1000,
+        authorId: 2,
+        outgoing: false,
+        kind: "text",
+        text: "Replying",
+        replyTo: { text: "Quoted", messageId: own.id },
+      });
+    });
+    const message = chat.conversations
+      .find((c) => c.id === DIRECT)!
+      .messages.find((m) => m.id === "199") as unknown as { replyTo: { author?: string } };
+    expect(message.replyTo.author).toBe("Me Synthetic");
+  });
+
+  it("has no author for a quote of a message that isn't in the export", () => {
+    const chat = loadExport();
+    const quoting = chat.conversations
+      .find((c) => c.id === GROUP)!
+      .messages.find(
+        (m) => (m as unknown as { replyTo?: { text?: string } }).replyTo?.text === "Earlier message not exported",
+      ) as unknown as { replyTo: { author?: string; messageId?: string } };
+    expect(quoting.replyTo.messageId).toBeUndefined();
+    expect(quoting.replyTo.author).toBeUndefined();
+  });
+});
+
+describe("Viber messages on screen", () => {
+  it("have the time inside the bubble and Viber's heart beside it, on either side", async () => {
+    await renderBubbles(DIRECT);
+    const received = bubble("101");
+    expect(received.querySelector("[data-viber-bubble] [data-bubble-time]")?.textContent).toBe(
+      formatViberTime(new Date(1700000000000).toISOString()),
+    );
+    expect(received.querySelector("[data-viber-heart]")?.getAttribute("aria-hidden")).toBe("true");
+
+    // The owner's message (102) has its heart too, at the left of the bubble
+    expect(bubble("102").querySelector("[data-viber-heart]")).not.toBeNull();
+  });
+
+  it("mark a reply with Viber's reply arrow, and quote with the author's name", async () => {
+    await renderBubbles(DIRECT);
+    // 102 replies to Alice's 101
+    const reply = bubble("102");
+    expect(reply.querySelector("[data-reply-mark]")).not.toBeNull();
+    expect(reply.querySelector("[data-quote-author]")?.textContent).toBe("Alice Example");
+    // A message that doesn't reply to anything has no arrow
+    expect(bubble("101").querySelector("[data-reply-mark]")).toBeNull();
+  });
+
+  it("show a sticker with no heart, as it has no bubble", async () => {
+    await renderBubbles(DIRECT);
+    await waitFor(() => bubble("108").querySelector("img") !== null, "the sticker");
+    expect(bubble("108").querySelector("[data-viber-bubble]")).toBeNull();
+    expect(bubble("108").querySelector("[data-viber-heart]")).toBeNull();
+  });
+
+  it("show a call as Viber's grey pill, with its time and a phone icon", async () => {
+    await renderBubbles(DIRECT);
+    const call = document.querySelector<HTMLElement>("[data-viber-call]")!;
+    expect(call.textContent).toContain("Call");
+    expect(call.querySelector("[data-call-time]")?.textContent).toMatch(/^\d{1,2}:\d\d [AP]M$/);
+    expect(call.querySelector("svg")).not.toBeNull();
+  });
+
+  it("show the picture chosen for someone in a group beside their messages", async () => {
+    await renderBubbles(GROUP);
+    await useAvatarStore
+      .getState()
+      .setPicture(BOB, new File(["synthetic"], "bob.png", { type: "image/png" }));
+    await waitFor(
+      () => document.querySelector("[data-contact-avatar][data-has-picture]") !== null,
+      "Bob's picture",
+    );
+    // Bob's picture, and only Bob's: Alice keeps her initials
+    expect(document.querySelector('[aria-label="Picture of Bob Example"] [data-has-picture]')).not.toBeNull();
+    const alice = document.querySelector('[aria-label="Picture of Alice Example"] [data-contact-avatar]')!;
+    expect(alice.hasAttribute("data-has-picture")).toBe(false);
+    expect(alice.textContent).toBe("AE");
+  });
+});
+
+describe("the Viber chat header and list", () => {
+  it("show the person's picture, their name and, under it, their number", async () => {
+    useMessageStore.getState().setExportData(loadExport());
+    renderApp();
+    await waitFor(() => useMessageStore.getState().selectedConversationId !== null, "a selection");
+    useMessageStore.getState().selectConversation(DIRECT);
+    await waitFor(
+      () => document.querySelector("[data-header-subtitle]") !== null,
+      "the header's number",
+    );
+    const header = document.querySelector<HTMLElement>("[data-message-header]")!;
+    // The number isn't repeated after the name
+    expect(header.querySelector("[data-header-title]")?.textContent).toBe("Alice Example");
+    expect(header.querySelector("[data-header-subtitle]")?.textContent).toBe("+10000000002");
+    expect(header.querySelector("[data-contact-avatar]")?.textContent).toBe("AE");
+
+    // A picture chosen for Alice shows in the header and on her chat in the list
+    await useAvatarStore
+      .getState()
+      .setPicture(ALICE, new File(["synthetic"], "alice.png", { type: "image/png" }));
+    await waitFor(
+      () => header.querySelector("[data-contact-avatar][data-has-picture]") !== null,
+      "the header picture",
+    );
+  });
+
+  it("shows the list's pictures by contact, so a direct chat shows the person's", async () => {
+    useMessageStore.getState().setExportData(loadExport());
+    await useAvatarStore
+      .getState()
+      .setPicture(ALICE, new File(["synthetic"], "alice.png", { type: "image/png" }));
+    const { ConversationList } = await import("../components/Conversation/ConversationList");
+    renderInApp(<ConversationList searchQuery="" />);
+    await waitFor(
+      () => document.querySelector(`[data-conversation-id="${DIRECT}"] [data-contact-avatar]`) !== null,
+      "the list",
+    );
+    expect(
+      document.querySelector(`[data-conversation-id="${DIRECT}"] [data-contact-avatar][data-has-picture]`),
+    ).not.toBeNull();
+    // The group has no single person, so it keeps its initials
+    expect(
+      document.querySelector(`[data-conversation-id="${GROUP}"] [data-contact-avatar][data-has-picture]`),
+    ).toBeNull();
+  });
+});
+
+describe("whose picture is whose", () => {
+  // A chat and a contact with the same number in Viber's database, which are unrelated
+  const colliding = (data: ViberExport) => {
+    data.contacts!["20"] = { name: "Carol Example" };
+    data.chats.push(
+      { id: 40, title: "Carol Example", type: "direct", memberIds: [20], messages: [
+        { id: 401, timestamp: 1700002000000, authorId: 20, outgoing: false, kind: "text", text: "Hi" },
+      ] },
+    );
+  };
+
+  it("keeps a contact's picture and a chat's apart, even when their IDs are the same number", async () => {
+    const chat = loadExport(colliding);
+    // Group chat 20 and contact 20 (Carol, who has no number)
+    const group = chat.conversations.find((c) => c.id === GROUP)!;
+    const carolKey = chat.people!["viber:20"].avatarKey!;
+    expect(group.avatarKey).toBeDefined();
+    expect(group.avatarKey).not.toBe(carolKey);
+
+    useMessageStore.getState().setExportData(chat);
+    const { ConversationList } = await import("../components/Conversation/ConversationList");
+    renderInApp(<ConversationList searchQuery="" />);
+    const avatar = (id: string) =>
+      document.querySelector(`[data-conversation-id="${id}"] [data-contact-avatar]`);
+    await waitFor(() => avatar("viber:40") !== null, "the list");
+
+    await useAvatarStore.getState().setPicture(carolKey, new File(["c"], "carol.png", { type: "image/png" }));
+    await waitFor(() => avatar("viber:40")!.hasAttribute("data-has-picture"), "Carol's picture");
+    // The group with the same number doesn't show Carol's picture
+    expect(avatar(GROUP)!.hasAttribute("data-has-picture")).toBe(false);
+
+    // And removing the group's picture leaves Carol's
+    await useAvatarStore.getState().setPicture(group.avatarKey!, new File(["g"], "group.png", { type: "image/png" }));
+    await waitFor(() => avatar(GROUP)!.hasAttribute("data-has-picture"), "the group's picture");
+    await useAvatarStore.getState().removePicture(group.avatarKey!);
+    await waitFor(() => !avatar(GROUP)!.hasAttribute("data-has-picture"), "the group's picture gone");
+    expect(avatar("viber:40")!.hasAttribute("data-has-picture")).toBe(true);
+  });
+
+  it("keeps pictures by phone number, the same in any account's export", () => {
+    const mine = loadExport();
+    // Someone else's export, where contact 2 is Bob and Alice is contact 7
+    const theirs = loadExport((data) => {
+      data.self = { contactIds: [1], name: "Other Owner", number: "+19999999999" };
+      data.contacts = {
+        "1": { name: "Other Owner", number: "+19999999999" },
+        "2": { name: "Bob Example", number: "+10000000003" },
+        "7": { name: "Alice Example", number: "+1 000-000-0002" },
+      };
+    });
+    // Contact 2 is a different person in each, so a different picture
+    expect(theirs.people!["viber:2"].avatarKey).not.toBe(mine.people!["viber:2"].avatarKey);
+    expect(theirs.people!["viber:2"].avatarKey).toBe(BOB);
+    // Alice is the same person under another ID, and another way of writing her number
+    expect(theirs.people!["viber:7"].avatarKey).toBe(ALICE);
+  });
+
+  it("keeps a person with no number by account, the same across exports of one account", () => {
+    const noNumber = (owner: string) => (data: ViberExport) => {
+      data.self = { contactIds: [1], name: "Owner", number: owner };
+      data.contacts!["2"] = { name: "Alice Example" };
+    };
+    const first = loadExport(noNumber("+10000000001")).people!["viber:2"].avatarKey;
+    const again = loadExport(noNumber("+10000000001")).people!["viber:2"].avatarKey;
+    const otherAccount = loadExport(noNumber("+19999999999")).people!["viber:2"].avatarKey;
+    expect(first).toBe(again);
+    expect(first).not.toBe(otherAccount);
+    expect(first).not.toMatch(/^viber:\d+$/);
+    // Chats too
+    const chatKey = (owner: string) =>
+      loadExport(noNumber(owner)).conversations.find((c) => c.id === GROUP)!.avatarKey;
+    expect(chatKey("+10000000001")).toBe(chatKey("+10000000001"));
+    expect(chatKey("+10000000001")).not.toBe(chatKey("+19999999999"));
+  });
+
+  it("without the owner's number, keeps nothing by account: two owners can share a name", () => {
+    // Two different accounts, both owned by an "Alex" with no number, or with no owner at all
+    const alex = (data: ViberExport) => {
+      data.self = { contactIds: [1], name: "Alex" };
+      data.contacts!["2"] = { name: "Someone" };
+    };
+    const noOwner = (data: ViberExport) => {
+      delete data.self;
+      data.contacts!["2"] = { name: "Someone" };
+    };
+    for (const change of [alex, noOwner]) {
+      const first = loadExport(change);
+      const second = loadExport(change);
+      const keys = (chat: ChatExport) => [
+        chat.people!["viber:2"].avatarKey!,
+        chat.people!["viber:self"].avatarKey!,
+        chat.people!["viber:unknown"].avatarKey!,
+        chat.conversations.find((c) => c.id === GROUP)!.avatarKey!,
+      ];
+      for (const [a, b] of keys(first).map((key, i) => [key, keys(second)[i]])) {
+        // Good for this load only: never stored, never the same in another load
+        expect(a.startsWith(SESSION_AVATAR_PREFIX)).toBe(true);
+        expect(a).not.toBe(b);
+      }
+      // Someone with a number is still known by it, whoever the owner is
+      expect(first.people!["viber:3"].avatarKey).toBe(BOB);
+    }
+  });
+
+  it("with the roles swapped, the header is the owner's: name, number and picture", async () => {
+    useMessageStore.getState().setExportData(loadExport());
+    renderApp();
+    await waitFor(() => useMessageStore.getState().selectedConversationId !== null, "a selection");
+    useMessageStore.getState().selectConversation(DIRECT);
+    await waitFor(() => document.querySelector("[data-header-subtitle]") !== null, "the header");
+    const header = () => document.querySelector<HTMLElement>("[data-message-header]")!;
+    expect(header().querySelector("[data-avatar-key]")?.getAttribute("data-avatar-key")).toBe(ALICE);
+
+    useMessageStore.getState().toggleRoleSwap(DIRECT);
+    await waitFor(
+      () => header().querySelector("[data-header-title]")?.textContent === "Me Synthetic",
+      "the owner's name",
+    );
+    expect(header().querySelector("[data-header-subtitle]")?.textContent).toBe("+10000000001");
+    // So a picture chosen here is the owner's, not Alice's
+    expect(header().querySelector("[data-avatar-key]")?.getAttribute("data-avatar-key")).toBe(ME);
+    expect(header().querySelector("[aria-label='Picture of Me Synthetic']")).not.toBeNull();
+  });
+});
+
+describe("the copy-link button", () => {
+  it("has a place of its own after the heart, not over it", async () => {
+    const chat = loadExport();
+    useMessageStore.getState().setExportData(chat);
+    const conversation = chat.conversations.find((c) => c.id === DIRECT)!;
+    const [message] = processForDisplay(viberSource, conversation.messages.filter((m) => m.id === "101"), {
+      ownerId: chat.ownerId,
+      swapped: false,
+      mediaFiles: chat.mediaFiles,
+    });
+    renderInApp(
+      <div data-bubble-for="101">
+        <MessageBubble message={message} showSender showTimestamp onCopyLink={async () => true} />
+      </div>,
+    );
+    await waitFor(
+      () => document.querySelector('[data-bubble-for="101"] .chatlens-copy-link') !== null,
+      "the button",
+    );
+    const heart = bubble("101").querySelector("[data-viber-heart]")!;
+    const link = bubble("101").querySelector<HTMLElement>(".chatlens-copy-link")!;
+    // Beside the heart in the same row, not absolutely placed on top of it
+    expect(link.style.position).not.toBe("absolute");
+    expect(heart.parentElement).toBe(link.parentElement);
+    expect(heart.compareDocumentPosition(link) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+});

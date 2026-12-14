@@ -9,7 +9,8 @@ import { MediaMessage } from "./MediaMessage";
 import { DefaultMessageBubble, type MessageBubbleProps } from "./MessageBubble";
 import { ContactLine, ForwardedNote, LinkCard, LocationLine, QuoteBlock } from "./MessageParts";
 import { ReactionChips } from "./ReactionChips";
-import { SkypeAvatar } from "./SkypeAvatar";
+import { ContactAvatar } from "./ContactAvatar";
+import { usePersonAvatarKey } from "../../look/avatarKeys";
 import {
   SKYPE_AVATAR_GAP as AVATAR_GAP,
   SKYPE_AVATAR_SIZE as AVATAR_SIZE,
@@ -66,6 +67,8 @@ export function SkypeMessageBubble(props: MessageBubbleProps) {
     onCopyLink,
   } = props;
 
+  const avatarKey = usePersonAvatarKey(message.from);
+
   if (message.type === "system" || message.type === "call" || message.type === "notice") {
     return (
       <Box style={{ fontFamily: SKYPE_FONT }}>
@@ -80,9 +83,8 @@ export function SkypeMessageBubble(props: MessageBubbleProps) {
     ? highlightSearchMatch(message.content, searchQuery)
     : message.content;
   const textColor = isOwner ? look.ownText : look.otherText;
-  const sidePlacement = isOwner ? "start" : "end";
   const copyLink = onCopyLink ? (
-    <CopyMessageLinkButton messageId={message.id} onCopy={onCopyLink} placement={sidePlacement} />
+    <CopyMessageLinkButton messageId={message.id} onCopy={onCopyLink} placement="inline" />
   ) : null;
   // Shown once per run of messages, in the header; a later message that was edited
   // says so beside its bubble
@@ -106,7 +108,6 @@ export function SkypeMessageBubble(props: MessageBubbleProps) {
         {message.forwarded && <ForwardedNote />}
         <MediaMessage mediaId={message.mediaUrl} messageId={message.id} isOwner={isOwner} />
         {caption}
-        {copyLink}
       </Box>
     );
   } else {
@@ -149,7 +150,6 @@ export function SkypeMessageBubble(props: MessageBubbleProps) {
         {message.location && <LocationLine location={message.location} />}
         {message.contactCard && <ContactLine card={message.contactCard} />}
         {caption}
-        {copyLink}
       </Paper>
     );
   }
@@ -203,6 +203,8 @@ export function SkypeMessageBubble(props: MessageBubbleProps) {
         {bubble}
       </Box>
       {aside}
+      {/* Its own place after the smiley and the time, so they never overlap */}
+      {copyLink}
     </Box>
   );
 
@@ -228,7 +230,7 @@ export function SkypeMessageBubble(props: MessageBubbleProps) {
         {!isOwner && (
           <Box w={AVATAR_SIZE} style={{ flexShrink: 0 }}>
             {showSender && (
-              <SkypeAvatar id={message.from} name={name} size={AVATAR_SIZE} editable />
+              <ContactAvatar id={avatarKey} name={name} size={AVATAR_SIZE} editable />
             )}
           </Box>
         )}

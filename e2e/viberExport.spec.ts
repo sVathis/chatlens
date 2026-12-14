@@ -115,7 +115,9 @@ test("opens a Viber export folder and shows its chats and every kind of message"
 
   // A quote and a reaction under a bubble, an edited message
   await open(page, DIRECT, "102");
-  await expect(message(page, "102").locator("[data-quote]")).toHaveText("Hello there");
+  // The quoted message is in the chat, so the quote names its author
+  await expect(message(page, "102").locator("[data-quote-author]")).toHaveText("Alice Example");
+  await expect(message(page, "102").locator("[data-quote]")).toHaveText("Alice ExampleHello there");
   await expect(message(page, "102").locator("[data-reactions]")).toHaveAttribute("aria-label", /\u{1F44D} 1/u);
   await open(page, DIRECT, "103");
   await expect(message(page, "103").locator("[data-edited]")).toBeVisible();
@@ -153,10 +155,11 @@ test("opens a Viber export folder and shows its chats and every kind of message"
   await open(page, GROUP, "201");
   await expect(message(page, "201")).toContainText("Bob Example");
   await open(page, GROUP, "202");
-  await expect(message(page, "202").locator("[data-quote]")).toHaveText("Who is in?");
+  await expect(message(page, "202").locator("[data-quote-author]")).toHaveText("Bob Example");
+  await expect(message(page, "202").locator("[data-quote]")).toHaveText("Bob ExampleWho is in?");
   // ...with an initials avatar beside the last message of each person's run
   await open(page, GROUP, "203");
-  await expect(message(page, "203").locator("[data-avatar]")).toHaveText("AE");
+  await expect(message(page, "203").locator("[data-contact-avatar]")).toHaveText("AE");
   // Clicking a quote goes to the message it quotes
   await message(page, "202").locator("[data-quote]").click();
   await expect(message(page, "201")).toHaveAttribute("data-deeplink-target", "true");

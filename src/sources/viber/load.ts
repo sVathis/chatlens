@@ -1,5 +1,6 @@
-import type { ChatConversation, ChatExport, ConversationKind } from "../../model/chat";
+import { SESSION_AVATAR_PREFIX, type ChatConversation, type ChatExport, type ChatPerson, type ConversationKind } from "../../model/chat";
 import { readJsonFile } from "../../utils/fileParser";
+import { randomId } from "../../utils/random";
 import { viberReactions } from "./reactions";
 import { isoTime } from "./text";
 import type { ViberChat, ViberContact, ViberExport, ViberMessage, ViberMsg } from "./types";
@@ -28,6 +29,38 @@ function checkVersion(data: ViberExport): void {
 }
 
 const personId = (contactId: number) => `viber:${contactId}`;
+
+/** A phone number with only its digits and a leading +, so spacing doesn't make two of one. */
+function normalizeNumber(number: string | undefined): string | undefined {
+  const cleaned = number?.trim().replace(/[^\d+]/g, "").replace(/(?!^)\+/g, "");
+  return cleaned && /\d{5,}/.test(cleaned) ? cleaned : undefined;
+}
+
+/**
+ * Where pictures chosen for this export's people and chats are kept. A person with a phone
+ * number is kept by the number, which is the same person in any export from any account.
+ * Viber's contact and chat IDs are only row numbers in one account's database, so the rest
+ * are scoped to the account by its phone number. Without that number nothing identifies
+ * the account (two owners can share a name), so they are scoped to this load alone, as
+ * session-only keys: those pictures last until the page closes and are never kept, since
+ * a picture given to the wrong person would be worse than choosing it again.
+ */
+function avatarKeys(data: ViberExport) {
+  const account = normalizeNumber(data.self?.number);
+  const scope = account
+    ? `viber:account:${encodeURIComponent(account)}`
+    : `${SESSION_AVATAR_PREFIX}viber:${randomId()}`;
+  const byNumber = (number: string | undefined) => {
+    const normalized = normalizeNumber(number);
+    return normalized ? `viber:tel:${normalized}` : undefined;
+  };
+  return {
+    contact: (id: number) => byNumber(data.contacts?.[String(id)]?.number) ?? `${scope}:contact:${id}`,
+    owner: () => byNumber(data.self?.number) ?? `${scope}:self`,
+    unknown: () => `${scope}:unknown`,
+    chat: (id: number) => `${scope}:chat:${id}`,
+  };
+}
 
 /** A person's name for display: the contact's name, else their number. */
 function nameOf(contact: ViberContact | undefined): string | null {
@@ -62,9 +95,43 @@ export function toChatExport(data: ViberExport, mediaFiles?: Map<string, File>):
   const selfIds = new Set((data.self?.contactIds ?? []).map(String));
   const contactName = (id: number | undefined) =>
     id === undefined ? null : nameOf(contacts[String(id)]);
+  const ownerName = data.self?.name?.trim() || "You";
+  const keys = avatarKeys(data);
+
+  // Everyone the export names, and the owner, with where their pictures are kept
+  const people: Record<string, ChatPerson> = {};
+  for (const [id, contact] of Object.entries(contacts)) {
+    if (selfIds.has(id) || !/^\d+$/.test(id)) continue;
+    people[personId(Number(id))] = {
+      ...(contact.name?.trim() ? { name: contact.name.trim() } : {}),
+      ...(contact.number?.trim() ? { number: contact.number.trim() } : {}),
+      avatarKey: keys.contact(Number(id)),
+    };
+  }
+  people[VIBER_SELF] = {
+    ...(data.self?.name?.trim() ? { name: data.self.name.trim() } : {}),
+    ...(data.self?.number?.trim() ? { number: data.self.number.trim() } : {}),
+    avatarKey: keys.owner(),
+  };
+  people["viber:unknown"] = { avatarKey: keys.unknown() };
+  // Someone the messages name but the contacts don't still gets a key of this account
+  const known = (id: number) => {
+    const person = personId(id);
+    if (!people[person] && !selfIds.has(String(id))) people[person] = { avatarKey: keys.contact(id) };
+    return person;
+  };
 
   const conversations: ChatConversation[] = data.chats.map((chat) => {
     const kind = conversationKind(chat);
+    // Who wrote each message, so a quote of one can say whose words it quotes
+    const authors = new Map<string, string | null>();
+    for (const message of chat.messages) {
+      if (message.kind === "call") continue;
+      const mine =
+        message.outgoing === true ||
+        (message.authorId !== undefined && selfIds.has(String(message.authorId)));
+      authors.set(String(message.id), mine ? ownerName : contactName(message.authorId));
+    }
     const messageIds = new Set(chat.messages.map((message) => String(message.id)));
 
     const messages = newestFirst(chat.messages).map((message): ViberMsg => {
@@ -75,7 +142,7 @@ export function toChatExport(data: ViberExport, mediaFiles?: Map<string, File>):
         (message.outgoing === true ||
           (message.authorId !== undefined && selfIds.has(String(message.authorId))));
       const other = isCall ? message.peerId : message.authorId;
-      const from = mine ? VIBER_SELF : other === undefined ? "viber:unknown" : personId(other);
+      const from = mine ? VIBER_SELF : other === undefined ? "viber:unknown" : known(other);
 
       const replyId = message.replyTo?.messageId;
       const converted: ViberMsg = {
@@ -94,11 +161,13 @@ export function toChatExport(data: ViberExport, mediaFiles?: Map<string, File>):
       if (message.sticker) converted.sticker = message.sticker;
       if (message.replyTo) {
         // A quote points at a message only if that message is in this chat
+        const inChat = replyId !== undefined && messageIds.has(String(replyId));
         converted.replyTo = {
           text: message.replyTo.text,
-          messageId:
-            replyId !== undefined && messageIds.has(String(replyId)) ? String(replyId) : undefined,
+          messageId: inChat ? String(replyId) : undefined,
         };
+        const author = inChat ? authors.get(String(replyId)) : null;
+        if (author) converted.replyTo.author = author;
       }
       if (message.edited) converted.edited = true;
       if (message.forwarded) converted.forwarded = true;
@@ -108,6 +177,7 @@ export function toChatExport(data: ViberExport, mediaFiles?: Map<string, File>):
     });
 
     // A direct chat is named for the other person when the export has no title for it
+    const otherId = (kind === "direct" || kind === undefined) && chat.memberIds?.length === 1 ? chat.memberIds[0] : undefined;
     const otherName = chat.memberIds?.length === 1 ? contactName(chat.memberIds[0]) : null;
     const title = chat.title?.trim() || otherName || `Chat ${chat.id}`;
 
@@ -117,6 +187,10 @@ export function toChatExport(data: ViberExport, mediaFiles?: Map<string, File>):
       kind,
       // The other participants, plus the owner
       memberCount: kind === "group" && chat.memberIds ? chat.memberIds.length + 1 : undefined,
+      // A direct chat shows the other person's picture; any other chat has its own
+      ...(otherId !== undefined
+        ? { contactId: known(otherId) }
+        : { avatarKey: keys.chat(chat.id) }),
       reactions: viberReactions(chat, selfIds),
       lastActivity: messages[0] ? isoTime(messages[0].timestamp) : "",
       messages,
@@ -126,6 +200,7 @@ export function toChatExport(data: ViberExport, mediaFiles?: Map<string, File>):
   return {
     source: "viber",
     ownerId: VIBER_SELF,
+    people,
     exportedAt: data.exportedAt ?? "",
     conversations,
     mediaFiles,

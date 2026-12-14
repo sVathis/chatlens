@@ -3,7 +3,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { crc32, deflateSync } from "node:zlib";
 import { CHATLENS_E2E_BASE_URL } from "../playwright.config";
-import { uploadFolder, uploadInput } from "./helpers";
+import { overlaps, uploadFolder, uploadInput } from "./helpers";
 
 // A synthetic Skype export: one chat, laid out like a typical exchange. No real content.
 const OWNER = "8:live:.cid.synthetic-owner";
@@ -95,7 +95,7 @@ test("shows a Skype chat like Skype, with a picture chosen for the contact", asy
     "Synthetic Other, 1:12 PM",
   ]);
   // Two runs of the other person's messages, each with one picture
-  await expect(page.locator("[data-skype-row] [data-skype-avatar]")).toHaveCount(2);
+  await expect(page.locator("[data-skype-row] [data-contact-avatar]")).toHaveCount(2);
   // A short message stays on one line
   const short = page.locator("[data-skype-bubble]").first();
   expect((await short.boundingBox())!.height).toBeLessThan(50);
@@ -115,19 +115,19 @@ test("shows a Skype chat like Skype, with a picture chosen for the contact", asy
   await page.getByRole("menuitem", { name: "Choose picture…" }).click();
   await (await chooser).setFiles({ name: "face.png", mimeType: "image/png", buffer: PICTURE });
   // In both runs and in the conversation list
-  await expect(page.locator("[data-skype-avatar][data-has-picture]")).toHaveCount(3);
-  await expect(page.locator("[data-skype-row] [data-skype-avatar] img").first()).toBeVisible();
+  await expect(page.locator("[data-contact-avatar][data-has-picture]")).toHaveCount(3);
+  await expect(page.locator("[data-skype-row] [data-contact-avatar] img").first()).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath("skype-picture.png") });
 
   // Kept in this browser: still there after a reload
   await page.reload();
   await uploadInput(page).setInputFiles(upload);
-  await expect(page.locator("[data-skype-avatar][data-has-picture]")).toHaveCount(3);
+  await expect(page.locator("[data-contact-avatar][data-has-picture]")).toHaveCount(3);
 
   // And removed through the same menu
   await page.getByRole("button", { name: "Picture of Synthetic Other" }).first().click();
   await page.getByRole("menuitem", { name: "Remove picture" }).click();
-  await expect(page.locator("[data-skype-avatar][data-has-picture]")).toHaveCount(0);
+  await expect(page.locator("[data-contact-avatar][data-has-picture]")).toHaveCount(0);
 
   await page.emulateMedia({ colorScheme: "dark" });
   await page.reload();
@@ -190,6 +190,12 @@ test("keeps every message's time and readable media text in the Skype look", asy
   await expect(time).toHaveCSS("opacity", "0");
   await second.hover();
   await expect(time).toHaveCSS("opacity", "1");
+  // The copy-link button shows too, clear of the smiley and the time
+  const link = second.locator(".chatlens-copy-link");
+  await expect(link).toHaveCSS("opacity", "1");
+  expect(await overlaps(link, second.locator("[data-skype-smiley]"))).toBe(false);
+  expect(await overlaps(link, time)).toBe(false);
+  expect(await overlaps(link, second.locator("[data-skype-bubble]"))).toBe(false);
   await expect(second.locator("[data-skype-full-time]")).toHaveAttribute(
     "title",
     /^Wednesday,? 24 May 2023,? (at )?1:12:00\s?pm$/i,
@@ -208,7 +214,7 @@ test("keeps every message's time and readable media text in the Skype look", asy
   const shown = await dialog;
   expect(shown.message()).toContain("Choose an image file");
   await shown.dismiss();
-  await expect(page.locator("[data-skype-avatar][data-has-picture]")).toHaveCount(0);
+  await expect(page.locator("[data-contact-avatar][data-has-picture]")).toHaveCount(0);
 
   await page.emulateMedia({ colorScheme: "dark" });
   await page.reload();

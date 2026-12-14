@@ -215,3 +215,20 @@ describe("changes made close together", () => {
     expect(useAvatarStore.getState().urls["8:live:.cid.synthetic-kept"]).toBeDefined();
   });
 });
+
+describe("a picture under a session-only key", () => {
+  const SESSION_KEY = "session:viber:synthetic:contact:2";
+
+  it("is shown but never stored, and its removal touches no storage", async () => {
+    expect(await useAvatarStore.getState().setPicture(SESSION_KEY, image())).toBe("session-only");
+    expect(fake.data.has(SESSION_KEY)).toBe(false);
+    expect(fake.data.size).toBe(0);
+    expect(useAvatarStore.getState().urls[SESSION_KEY]).toBeDefined();
+    expect(useAvatarStore.getState().unsaved[SESSION_KEY]).toBe(true);
+
+    // Even when storage would fail, removing it works: there is nothing stored to delete
+    fake.delete = "request-error";
+    expect(await useAvatarStore.getState().removePicture(SESSION_KEY)).toBe(true);
+    expect(useAvatarStore.getState().urls[SESSION_KEY]).toBeUndefined();
+  });
+});

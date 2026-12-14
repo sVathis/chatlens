@@ -22,8 +22,11 @@ export interface ProcessedMessage {
 
   /** Text shown under a media message. */
   caption?: string;
-  /** The message this one replies to. `messageId` is set when it is in the conversation. */
-  quote?: { text: string; messageId?: string };
+  /**
+   * The message this one replies to. `messageId` is set when it is in the conversation,
+   * and `author` (plain text) when the source knows who wrote it.
+   */
+  quote?: { text: string; messageId?: string; author?: string };
   /** A voice message or a file, whose content is the file under `key` in the export. */
   attachment?: { kind: "audio" | "file"; key?: string; name?: string; durationMs?: number };
   /** A link with a preview. Only http and https URLs are kept. */

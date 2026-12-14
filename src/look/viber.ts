@@ -1,0 +1,39 @@
+/** Text, sizes and colours of the Viber look beyond its Look, shared by its components. */
+
+export const VIBER_FONT =
+  "'Segoe UI', 'Segoe UI Web (West European)', system-ui, -apple-system, Roboto, 'Helvetica Neue', Arial, sans-serif";
+/** Times, the edited note and phone numbers (over 4.5:1 on both bubbles, in both schemes). */
+export const VIBER_META_COLOR = "light-dark(#5f6570, #b4b9c0)";
+/** A quote inside the owner's bubble and inside someone else's. */
+export const VIBER_QUOTE_OWN = "light-dark(#cce3f9, #335d87)";
+export const VIBER_QUOTE_OTHER = "light-dark(#f0eff4, #3a3a40)";
+/**
+ * A call: Viber's grey pill with white text, darkened from Viber's #bebdbd (1.9:1 with
+ * white) to the same grey at 4.6:1, so the text can be read.
+ */
+export const VIBER_CALL_PILL = "light-dark(#757477, #3a3a40)";
+export const VIBER_CALL_ICON = "light-dark(#5a595c, #55555c)";
+
+const TIME = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", hour12: true });
+const FULL = new Intl.DateTimeFormat("en-GB", {
+  weekday: "long",
+  day: "numeric",
+  month: "long",
+  year: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+  second: "2-digit",
+  hour12: true,
+});
+
+/** The time in a bubble, as Viber shows it: "2:37 PM". */
+export function formatViberTime(timestamp: string): string {
+  const date = new Date(timestamp);
+  return Number.isNaN(date.getTime()) ? "" : TIME.format(date);
+}
+
+/** A message's full date and time, to the second, for its tooltip. */
+export function formatViberFullTime(timestamp: string): string {
+  const date = new Date(timestamp);
+  return Number.isNaN(date.getTime()) ? "" : FULL.format(date);
+}
