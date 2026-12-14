@@ -11,6 +11,7 @@ import {
 import { highlightSearchMatch } from "../../utils/messageSearch";
 import { useLook } from "../../look";
 import { ViberMessageBubble } from "./ViberMessageBubble";
+import { SkypeMessageBubble } from "./SkypeMessageBubble";
 import { CopyMessageLinkButton } from "./CopyMessageLinkButton";
 import { ReactionChips } from "./ReactionChips";
 import { AttachmentContent } from "./AttachmentContent";
@@ -36,7 +37,7 @@ export interface MessageBubbleProps {
   onCopyLink?: (messageId: string) => Promise<boolean>;
 }
 
-function DefaultMessageBubble({
+export function DefaultMessageBubble({
   message,
   showSender,
   showTimestamp,
@@ -298,11 +299,9 @@ function DefaultMessageBubble({
 
 function MessageBubbleComponent(props: MessageBubbleProps) {
   const look = useLook();
-  return look.id === "viber" ? (
-    <ViberMessageBubble {...props} />
-  ) : (
-    <DefaultMessageBubble {...props} />
-  );
+  if (look.id === "viber") return <ViberMessageBubble {...props} />;
+  if (look.id === "skype") return <SkypeMessageBubble {...props} />;
+  return <DefaultMessageBubble {...props} />;
 }
 
 export const MessageBubble = memo(MessageBubbleComponent);

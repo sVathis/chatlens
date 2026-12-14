@@ -5,7 +5,7 @@ import { pathToFileURL } from "node:url";
 import { expect, test, type BrowserContext, type Page, type TestInfo } from "@playwright/test";
 import { CHATLENS_E2E_BASE_URL } from "../playwright.config";
 import type { ViberExport } from "../src/sources/viber/types";
-import { linkedMessage, reportHtml, uploadInput } from "./helpers";
+import { linkedMessage, reportHtml, uploadFolder, uploadInput } from "./helpers";
 
 // Read from disk: Node needs an import attribute for a JSON import, which Vite (the unit
 // tests) does not
@@ -71,7 +71,6 @@ async function writeViberFolder(testInfo: TestInfo): Promise<string> {
   return folder;
 }
 
-const folderInput = (page: Page) => page.locator('input[type="file"][webkitdirectory]');
 const entry = (page: Page, conversationId: string) =>
   page.locator(`[data-conversation-id="${conversationId}"]`);
 const message = (page: Page, messageId: string) => page.locator(`[data-message-id="${messageId}"]`);
@@ -103,7 +102,7 @@ test("opens a Viber export folder and shows its chats and every kind of message"
   const foreign = watchForeignRequests(page);
   const folder = await writeViberFolder(testInfo);
   await page.goto(CHATLENS_E2E_BASE_URL);
-  await folderInput(page).setInputFiles(folder);
+  await uploadFolder(page, folder);
 
   // The chats, with what they are, named as in the export
   for (const id of [DIRECT, GROUP, COMMUNITY]) await expect(entry(page, id)).toBeVisible();
@@ -195,7 +194,7 @@ test("a report link to a Viber message copies the export, media included, once a
   const folder = await writeViberFolder(testInfo);
   const userTab = await context.newPage();
   await userTab.goto(CHATLENS_E2E_BASE_URL);
-  await folderInput(userTab).setInputFiles(folder);
+  await uploadFolder(userTab, folder);
   await expect(entry(userTab, DIRECT)).toBeVisible();
 
   // Message IDs are the exporter's event IDs; the conversation ID has the viber: prefix

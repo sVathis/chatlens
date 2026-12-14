@@ -6,6 +6,7 @@ import type { ProcessedMessage } from "../../types/messages";
 import { filterMessages } from "../../utils/messageSearch";
 import { buildVirtualRows } from "../../utils/virtualRows";
 import { useLook } from "../../look";
+import { SkypeDateRow } from "./SkypeDateRow";
 import {
   DEEP_LINK_MAX_SCROLL_FRAMES,
   DEEP_LINK_SETTLED_FRAMES,
@@ -218,7 +219,15 @@ export function MessageList({
               }}
             >
               {isDate ? (
-                look.datePill ? (
+                look.id === "skype" ? (
+                  <SkypeDateRow
+                    label={item.content as string}
+                    timestamp={
+                      (virtualItems[virtualRow.index + 1]?.content as ProcessedMessage | undefined)
+                        ?.timestamp
+                    }
+                  />
+                ) : look.datePill ? (
                   <Box py={14} px={12} ta="center" data-date-row>
                     <Text
                       component="span"

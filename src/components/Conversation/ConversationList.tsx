@@ -10,6 +10,7 @@ import { useOpenConversation } from "../../hooks/useDeepLinkNavigation";
 import { useSource } from "../../hooks/useSource";
 import { useLook } from "../../look";
 import { avatarColor, initials } from "../../look/avatar";
+import { SkypeAvatar } from "../Message/SkypeAvatar";
 import { conversationLabel } from "../../utils/conversationLabel";
 import { formatRelativeTime } from "../../utils/dateFormat";
 import type { ChatConversation } from "../../model/chat";
@@ -63,6 +64,10 @@ const ConversationItem = memo(function ConversationItem({
 			}}
 		>
 			<Group gap="sm" wrap="nowrap" align="flex-start">
+			{look.id === "skype" && (
+				// A chat with one person has that person's ID, so it shows their picture
+				<SkypeAvatar id={conversation.id} name={displayName} size={36} />
+			)}
 			{look.groupAvatars && (
 				<Avatar
 					size={36}

@@ -4,7 +4,7 @@ import { processForDisplay } from "../sources";
 import { viberSource } from "../sources/viber";
 import type { ViberExport } from "../sources/viber/types";
 import type { ChatExport } from "../model/chat";
-import { defaultLook, getLook, viberLook } from "../look";
+import { defaultLook, getLook, skypeLook, viberLook } from "../look";
 import { avatarColor, initials } from "../look/avatar";
 import { useMessageStore } from "../store/messageStore";
 import { installLayout } from "./fixtures/layout";
@@ -125,12 +125,12 @@ function renderBubbles(
 const bubble = (id: string) => document.querySelector<HTMLElement>(`[data-bubble-for="${id}"]`)!;
 
 describe("which look a source gets", () => {
-  it("gives Viber its own look and everything else the default one", () => {
+  it("gives Viber and Skype their own looks, and the default one while nothing is loaded", () => {
     expect(getLook("viber")).toBe(viberLook);
-    expect(getLook("skype")).toBe(defaultLook);
+    expect(getLook("skype")).toBe(skypeLook);
     expect(getLook(undefined)).toBe(defaultLook);
     expect(viberLook.accent).toBe("#7360f2");
-    // Skype's blue is untouched
+    // The default blue is untouched
     expect(defaultLook.accent).toBe("#0078d4");
     expect(defaultLook.ownBubble).toBe("#0078d4");
     expect(defaultLook.groupAvatars).toBe(false);
