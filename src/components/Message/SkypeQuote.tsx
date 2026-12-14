@@ -4,6 +4,7 @@ import { formatSkypeFullTime, formatSkypeQuoteTime } from "../../look/skype";
 import type { ProcessedMessage } from "../../types/messages";
 import { useQuoteJump } from "../../hooks/useQuoteJump";
 import { HighlightedText } from "./HighlightedText";
+import { textMatchesSearch } from "../../utils/messageSearch";
 
 /**
  * The message a Skype message replies to, as Skype shows it at the top of the bubble: a
@@ -27,6 +28,7 @@ export function SkypeQuote({
   const jumpProps = useQuoteJump(quote.messageId);
   const time = quote.timestamp ? formatSkypeQuoteTime(quote.timestamp, replyTimestamp) : "";
   const meta = [quote.author, time].filter(Boolean).join(", ");
+  const matchesSearch = textMatchesSearch(quote.text, searchQuery);
 
   return (
     <Box
@@ -49,7 +51,10 @@ export function SkypeQuote({
           fz={14}
           lh="21px"
           fs="italic"
-          lineClamp={6}
+          // Cut to a few lines, except while a search matches in it: the match may be
+          // further down, and this may be the only copy of the quoted message
+          lineClamp={matchesSearch ? undefined : 6}
+          data-quote-expanded={matchesSearch || undefined}
           data-quote-text
           style={{ whiteSpace: "pre-wrap", wordBreak: "break-word" }}
         >

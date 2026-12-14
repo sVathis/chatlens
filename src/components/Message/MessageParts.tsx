@@ -2,6 +2,7 @@ import { Box, Text } from "@mantine/core";
 import type { ProcessedMessage } from "../../types/messages";
 import { useLook } from "../../look";
 import { HighlightedText } from "./HighlightedText";
+import { textMatchesSearch } from "../../utils/messageSearch";
 import { useQuoteJump } from "../../hooks/useQuoteJump";
 
 /** The "Forwarded" note above a message that was forwarded from elsewhere. */
@@ -62,7 +63,12 @@ export function QuoteBlock({
           {quote.author}
         </Text>
       )}
-      <Text {...textSize} lineClamp={3} style={{ whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
+      <Text
+        {...textSize}
+        // Shown whole while a search matches in it, so the match isn't cut off
+        lineClamp={textMatchesSearch(quote.text, searchQuery) ? undefined : 3}
+        style={{ whiteSpace: "pre-wrap", wordBreak: "break-word" }}
+      >
         <HighlightedText text={quote.text} query={searchQuery} />
       </Text>
     </Box>

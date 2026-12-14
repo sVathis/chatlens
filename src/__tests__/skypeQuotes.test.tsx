@@ -312,3 +312,137 @@ describe("where a quote points", () => {
     expect(processMessages([quoting(""), original], OWNER_ID)[0].quote?.text).toBe("Quoted words");
   });
 });
+
+describe("a quote in a message of a dedicated media type", () => {
+  const object = (id: string, name: string, type = "Picture.1") =>
+    `<URIObject type="${type}" uri="https://api.asm.skype.com/v1/objects/${id}">` +
+    `<OriginalName v="${name}"></OriginalName><FileSize v="2048"></FileSize></URIObject>`;
+  const media = new Map([
+    ["0-weu-d1-own.1.png", new File(["x"], "0-weu-d1-own.1.png")],
+    ["0-weu-d1-quoted.1.png", new File(["x"], "0-weu-d1-quoted.1.png")],
+  ]);
+  const typed = (messagetype: string, content: string): Message => ({
+    ...message("200", OTHER_ID, content),
+    messagetype,
+  });
+
+  it.each(["RichText/UriObject", "RichText/Media_Video"])(
+    "%s carries its own attachment, not the quoted one, and keeps the quote",
+    (messagetype) => {
+      const content = reply(object("0-weu-d1-quoted", "quoted.png"), object("0-weu-d1-own", "own.png"));
+      const [shown] = processMessages([typed(messagetype, content)], OWNER_ID, false, media);
+      expect(shown.type).toBe("media");
+      expect(shown.mediaUrl).toBe("0-weu-d1-own");
+      expect(shown.quote).toMatchObject({ text: "\u{1F4CE} quoted.png", author: "Synthetic Owner" });
+      // And in the conversation list
+      expect(getMessagePreview(typed(messagetype, content), OWNER_ID)).toContain("own.png");
+      expect(getMessagePreview(typed(messagetype, content), OWNER_ID)).not.toContain("quoted.png");
+    },
+  );
+
+  it("RichText/Media_GenericFile names its own file, and keeps the quote", () => {
+    const content = reply(
+      object("0-weu-d1-quoted", "quoted.pdf", "File.1"),
+      object("0-weu-d1-own", "own.pdf", "File.1"),
+    );
+    const [shown] = processMessages([typed("RichText/Media_GenericFile", content)], OWNER_ID);
+    expect(shown.content).toContain("own.pdf");
+    expect(shown.content).not.toContain("quoted.pdf");
+    expect(shown.quote?.text).toBe("\u{1F4CE} quoted.pdf");
+    expect(getMessagePreview(typed("RichText/Media_GenericFile", content), OWNER_ID)).toContain("own.pdf");
+  });
+
+  it("leaves these messages as they were when they quote nothing", () => {
+    const [shown] = processMessages(
+      [typed("RichText/UriObject", object("0-weu-d1-own", "own.png"))],
+      OWNER_ID,
+      false,
+      media,
+    );
+    expect(shown.mediaUrl).toBe("0-weu-d1-own");
+    expect(shown.quote).toBeUndefined();
+  });
+});
+
+describe("a translated reply", () => {
+  it("from someone else keeps its quote out of the translated text", () => {
+    const translation: Message = {
+      ...message("300", OTHER_ID, ""),
+      messagetype: "Translation",
+      content: JSON.stringify({
+        translations: [{ translation: reply("Quoted words", "The translated answer"), loc: "en" }],
+        oloc: "el",
+        oid: "301",
+      }),
+    };
+    const original = message("301", OTHER_ID, reply("Quoted words", "The original answer"));
+    const shown = processMessages([translation, original], OWNER_ID);
+    expect(shown).toHaveLength(1);
+    expect(shown[0].content).toBe("The translated answer");
+    expect(shown[0].quote?.text).toBe("Quoted words");
+  });
+
+  it("from the owner keeps its quote out of the original text", () => {
+    const translation: Message = { ...message("300", OWNER_ID, "{}"), messagetype: "Translation" };
+    const original = message("301", OWNER_ID, reply("Quoted words", "My answer"));
+    const shown = processMessages([translation, original], OWNER_ID);
+    expect(shown).toHaveLength(1);
+    expect(shown[0].content).toBe("My answer");
+    expect(shown[0].quote?.text).toBe("Quoted words");
+  });
+});
+
+describe("where a quote points, in a group", () => {
+  const GROUP_ID = "19:synthetic.group_01@thread.skype";
+  const inGroup = (m: Message): Message => ({ ...m, conversationid: GROUP_ID });
+  const original = inGroup(message("100", OWNER_ID, "Quoted words", QUOTED_AT));
+  const target = (conversation: string) =>
+    processMessages(
+      [
+        inGroup(
+          message(
+            "200",
+            OTHER_ID,
+            `<quote authorname="Synthetic Owner" messageid="100" timestamp="${seconds(QUOTED_AT)}" conversation="${conversation}">Quoted words</quote>The answer`,
+          ),
+        ),
+        original,
+      ],
+      OWNER_ID,
+    )[0].quote?.messageId;
+
+  it("is the local message only when the quote names the group itself", () => {
+    expect(target(GROUP_ID)).toBe("100");
+    // The owner's ID names a private chat with the owner, not this group, whatever the
+    // ID and the time of the quoted message
+    expect(target(OWNER_ID)).toBeUndefined();
+    expect(target(OTHER_ID)).toBeUndefined();
+  });
+});
+
+describe("a long quote while searching", () => {
+  const long = Array.from({ length: 12 }, (_, i) => `Synthetic line ${i + 1}`).join("\n") + "\nthe needle";
+
+  async function quoteWith(searchQuery: string) {
+    const [shown] = processMessages([message("200", OTHER_ID, reply(long, "The answer"))], OWNER_ID);
+    renderInApp(<MessageBubble message={shown} showSender showTimestamp searchQuery={searchQuery} />);
+    await waitFor(() => document.querySelector("[data-quote-text]") !== null, "the quote");
+    return document.querySelector<HTMLElement>("[data-quote-text]")!;
+  }
+  const isClamped = (element: HTMLElement) =>
+    element.hasAttribute("data-line-clamp") || /line-clamp/.test(element.getAttribute("style") ?? "");
+
+  it("is cut to a few lines when nothing in it is searched for", async () => {
+    expect(isClamped(await quoteWith(""))).toBe(true);
+    unmountApp();
+    // A search that matches the reply, not the quote, leaves the quote cut
+    expect(isClamped(await quoteWith("answer"))).toBe(true);
+  });
+
+  it("is shown whole when the search matches in it, so the match can be seen", async () => {
+    const quote = await quoteWith("needle");
+    expect(isClamped(quote)).toBe(false);
+    expect(quote.hasAttribute("data-quote-expanded")).toBe(true);
+    expect(quote.querySelector("mark")?.textContent).toBe("needle");
+  });
+});

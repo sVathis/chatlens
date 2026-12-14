@@ -267,3 +267,47 @@ test("shows a Skype reply with its quote on top, and jumps to the quoted message
   await quote.click();
   await expect(page.locator('[data-message-id="q1"]')).toBeInViewport();
 });
+
+test("parsing a quote loads nothing it names, and a search match deep in a quote is visible", async ({ page }) => {
+  const seconds = Math.floor(new Date(at(12, 0)).getTime() / 1000);
+  const probe = `${CHATLENS_E2E_BASE_URL}quote-probe`;
+  // Markup in a quote that would fetch something if it were ever put in the page
+  const hostile =
+    `<img src="${probe}-img.png"><video src="${probe}-video.mp4"></video>` +
+    `<link rel="stylesheet" href="${probe}-style.css"><iframe src="${probe}-frame.html"></iframe>`;
+  const lines = Array.from({ length: 12 }, (_, i) => `Synthetic line ${i + 1}`).join("\n");
+  const data = JSON.parse(exportJson);
+  data.conversations[0].MessageList = [
+    message(
+      "r1",
+      OTHER,
+      "Synthetic Other",
+      at(12, 5),
+      `<quote authorname="Synthetic Owner" timestamp="${seconds}" messageid="none">` +
+        `<legacyquote>[${seconds}] Synthetic Owner: </legacyquote>${hostile}${lines}\nthe needle` +
+        `<legacyquote>\n\n&lt;&lt;&lt; </legacyquote></quote>The synthetic answer`,
+    ),
+  ];
+  const probed: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().includes("quote-probe")) probed.push(request.url());
+  });
+
+  await page.goto(CHATLENS_E2E_BASE_URL);
+  await uploadInput(page).setInputFiles({ ...upload, buffer: Buffer.from(JSON.stringify(data)) });
+  const quote = page.locator('[data-message-id="r1"] [data-quote-text]');
+  await expect(quote).toContainText("Synthetic line 1");
+  // None of the quote's markup became elements
+  await expect(page.locator('[data-message-id="r1"]').locator("img, video, iframe, link")).toHaveCount(0);
+
+  // The match is on the 13th line of a quote that is cut to 6: searching shows it
+  const cutHeight = (await quote.boundingBox())!.height;
+  await page.getByRole("button", { name: "Search messages" }).click();
+  await page.getByPlaceholder(/search/i).last().fill("needle");
+  const mark = page.locator('[data-message-id="r1"] [data-quote-text] mark');
+  await expect(mark).toHaveText("needle");
+  await expect(mark).toBeInViewport();
+  expect((await quote.boundingBox())!.height).toBeGreaterThan(cutHeight);
+
+  expect(probed).toEqual([]);
+});

@@ -114,6 +114,12 @@ export function highlightSearchMatch(html: string, query: string): string {
   return parts.join("");
 }
 
+/** Whether plain text contains the search query (never, for an empty query). */
+export function textMatchesSearch(text: string | undefined, query: string | undefined): boolean {
+  const searchQuery = query?.trim().toLowerCase();
+  return !!searchQuery && !!text && text.toLowerCase().includes(searchQuery);
+}
+
 /**
  * Plain text cut into the parts that match the search query and the parts between them,
  * for highlighting text that is rendered as text (such as a quote), never as HTML.
