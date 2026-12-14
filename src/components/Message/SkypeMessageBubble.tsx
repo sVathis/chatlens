@@ -7,7 +7,8 @@ import { AttachmentContent } from "./AttachmentContent";
 import { CopyMessageLinkButton } from "./CopyMessageLinkButton";
 import { MediaMessage } from "./MediaMessage";
 import { DefaultMessageBubble, type MessageBubbleProps } from "./MessageBubble";
-import { ContactLine, ForwardedNote, LinkCard, LocationLine, QuoteBlock } from "./MessageParts";
+import { ContactLine, ForwardedNote, LinkCard, LocationLine } from "./MessageParts";
+import { SkypeQuote } from "./SkypeQuote";
 import { ReactionChips } from "./ReactionChips";
 import { ContactAvatar } from "./ContactAvatar";
 import { usePersonAvatarKey } from "../../look/avatarKeys";
@@ -144,7 +145,7 @@ export function SkypeMessageBubble(props: MessageBubbleProps) {
         }}
       >
         {message.forwarded && <ForwardedNote />}
-        {message.quote && <QuoteBlock quote={message.quote} />}
+        {message.quote && <SkypeQuote quote={message.quote} replyTimestamp={message.timestamp} />}
         {body}
         {message.link && <LinkCard link={message.link} />}
         {message.location && <LocationLine location={message.location} />}

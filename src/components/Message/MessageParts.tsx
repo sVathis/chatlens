@@ -1,7 +1,7 @@
 import { Box, Text } from "@mantine/core";
 import type { ProcessedMessage } from "../../types/messages";
 import { useLook } from "../../look";
-import { useMessageStore } from "../../store/messageStore";
+import { useQuoteJump } from "../../hooks/useQuoteJump";
 
 /** The "Forwarded" note above a message that was forwarded from elsewhere. */
 export function ForwardedNote() {
@@ -35,15 +35,8 @@ export function QuoteBlock({
     ? { fz: fontSize, lh: `${Math.round(fontSize * 1.4)}px` }
     : { size: quote.author ? "sm" : "xs" };
   const look = useLook();
-  const conversationId = useMessageStore((state) => state.selectedConversationId);
-  const targetId = quote.messageId;
-  const jump =
-    targetId && conversationId
-      ? () =>
-          useMessageStore
-            .getState()
-            .requestNavigation({ conversationId, messageId: targetId })
-      : undefined;
+  const jumpProps = useQuoteJump(quote.messageId);
+  const jump = jumpProps.onClick;
 
   return (
     <Box
@@ -52,20 +45,7 @@ export function QuoteBlock({
       mb={6}
       px={padding.x}
       py={padding.y}
-      role={jump ? "button" : undefined}
-      tabIndex={jump ? 0 : undefined}
-      aria-label={jump ? "Go to the quoted message" : undefined}
-      onClick={jump}
-      onKeyDown={
-        jump
-          ? (event) => {
-              if (event.key === "Enter" || event.key === " ") {
-                event.preventDefault();
-                jump();
-              }
-            }
-          : undefined
-      }
+      {...jumpProps}
       style={{
         borderLeft: `3px solid ${look.quoteBar}`,
         borderRadius: padding.radius,

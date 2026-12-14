@@ -5,6 +5,7 @@ import { extractMediaId } from "./mediaUtils";
 import { parseSkypeEmoji } from "./skypeEmoji";
 import { cleanDisplayName } from "./displayName";
 import { debugLog } from "../../utils/debug";
+import { extractQuote } from "./quote";
 import {
   CONTENT_PATTERNS,
   PURIFY_CONFIG,
@@ -20,6 +21,27 @@ interface MessageProcessorContext {
   swapRoles: boolean;
   mediaFiles?: Map<string, File>;
   skipIds: Set<string>;
+  /** Every message of the conversation, so a quote only points at one that is there. */
+  messageIds: Set<string>;
+}
+
+/**
+ * A text message, with the message it replies to (Skype's <quote> at its start) taken
+ * out of the text and kept as the quote.
+ */
+function createTextMessage(message: Message, context: MessageProcessorContext): ProcessedMessage {
+  const { quote, rest } = extractQuote(message.content);
+  const processed = createBaseMessage(message, context, parseMessageContent(rest), "text");
+  if (quote) {
+    processed.quote = { text: quote.text };
+    const author = cleanDisplayName(quote.author ?? null);
+    if (author) processed.quote.author = author;
+    if (quote.timestamp) processed.quote.timestamp = quote.timestamp;
+    if (quote.messageId && context.messageIds.has(quote.messageId)) {
+      processed.quote.messageId = quote.messageId;
+    }
+  }
+  return processed;
 }
 
 function createBaseMessage(
@@ -257,13 +279,8 @@ function processMessage(
     if (mediaId) {
       return handleMediaMessage(message, context);
     }
-    
-    return createBaseMessage(
-      message,
-      context,
-      parseMessageContent(message.content),
-      "text",
-    );
+
+    return createTextMessage(message, context);
   }
 
   if (messagetype.startsWith("ThreadActivity")) {
@@ -356,6 +373,7 @@ export function processMessages(
     swapRoles,
     mediaFiles,
     skipIds: new Set<string>(),
+    messageIds: new Set(messages.map((message) => message.id)),
   };
 
   const endIndex = maxMessages
@@ -698,7 +716,8 @@ function stripHtml(html: string): string {
 }
 
 function getPreviewText(text: string): string {
-  return stripHtml(text).substring(0, PREVIEW_MAX_LENGTH);
+  // A reply is previewed by what it says, not by what it quotes
+  return stripHtml(extractQuote(text).rest).substring(0, PREVIEW_MAX_LENGTH);
 }
 
 /**
@@ -778,6 +797,7 @@ export function getMessagePreview(
         userId,
         swapRoles: false,
         skipIds: new Set(),
+        messageIds: new Set(),
       };
       return parseCallEvent(message, previewContext);
     } catch (error) {
