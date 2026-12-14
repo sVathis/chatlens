@@ -3,7 +3,7 @@ import { MessageBubble } from "../components/Message/MessageBubble";
 import { processForDisplay } from "../sources";
 import { viberSource } from "../sources/viber";
 import type { ViberExport } from "../sources/viber/types";
-import type { ChatExport } from "../model/chat";
+import { SESSION_AVATAR_PREFIX, type ChatExport } from "../model/chat";
 import { viberLook } from "../look";
 import { useAvatarStore } from "../look/avatarStore";
 import { formatViberTime } from "../look/viber";
@@ -312,6 +312,35 @@ describe("whose picture is whose", () => {
       loadExport(noNumber(owner)).conversations.find((c) => c.id === GROUP)!.avatarKey;
     expect(chatKey("+10000000001")).toBe(chatKey("+10000000001"));
     expect(chatKey("+10000000001")).not.toBe(chatKey("+19999999999"));
+  });
+
+  it("without the owner's number, keeps nothing by account: two owners can share a name", () => {
+    // Two different accounts, both owned by an "Alex" with no number, or with no owner at all
+    const alex = (data: ViberExport) => {
+      data.self = { contactIds: [1], name: "Alex" };
+      data.contacts!["2"] = { name: "Someone" };
+    };
+    const noOwner = (data: ViberExport) => {
+      delete data.self;
+      data.contacts!["2"] = { name: "Someone" };
+    };
+    for (const change of [alex, noOwner]) {
+      const first = loadExport(change);
+      const second = loadExport(change);
+      const keys = (chat: ChatExport) => [
+        chat.people!["viber:2"].avatarKey!,
+        chat.people!["viber:self"].avatarKey!,
+        chat.people!["viber:unknown"].avatarKey!,
+        chat.conversations.find((c) => c.id === GROUP)!.avatarKey!,
+      ];
+      for (const [a, b] of keys(first).map((key, i) => [key, keys(second)[i]])) {
+        // Good for this load only: never stored, never the same in another load
+        expect(a.startsWith(SESSION_AVATAR_PREFIX)).toBe(true);
+        expect(a).not.toBe(b);
+      }
+      // Someone with a number is still known by it, whoever the owner is
+      expect(first.people!["viber:3"].avatarKey).toBe(BOB);
+    }
   });
 
   it("with the roles swapped, the header is the owner's: name, number and picture", async () => {

@@ -72,6 +72,13 @@ export interface ChatConversation {
   messages: SourceMessage[];
 }
 
+/**
+ * Avatar keys that begin with this are only good for the page that loaded the export: a
+ * source gives one when nothing identifies the person or chat beyond this load. Pictures
+ * under them are shown but never stored, so none is ever given to someone else later.
+ */
+export const SESSION_AVATAR_PREFIX = "session:";
+
 /** What the export says about a participant, beyond what their messages carry. */
 export interface ChatPerson {
   name?: string;

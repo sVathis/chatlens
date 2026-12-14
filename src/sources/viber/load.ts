@@ -1,5 +1,6 @@
-import type { ChatConversation, ChatExport, ChatPerson, ConversationKind } from "../../model/chat";
+import { SESSION_AVATAR_PREFIX, type ChatConversation, type ChatExport, type ChatPerson, type ConversationKind } from "../../model/chat";
 import { readJsonFile } from "../../utils/fileParser";
+import { randomId } from "../../utils/random";
 import { viberReactions } from "./reactions";
 import { isoTime } from "./text";
 import type { ViberChat, ViberContact, ViberExport, ViberMessage, ViberMsg } from "./types";
@@ -36,14 +37,19 @@ function normalizeNumber(number: string | undefined): string | undefined {
 }
 
 /**
- * Where pictures chosen for this export's people and chats are kept. Viber's contact and
- * chat IDs are row numbers in one account's database, so they are scoped to the account
- * (its number, else its name) and to their kind; a person with a phone number is kept by
- * the number instead, which is the same person in any export from any account.
+ * Where pictures chosen for this export's people and chats are kept. A person with a phone
+ * number is kept by the number, which is the same person in any export from any account.
+ * Viber's contact and chat IDs are only row numbers in one account's database, so the rest
+ * are scoped to the account by its phone number. Without that number nothing identifies
+ * the account (two owners can share a name), so they are scoped to this load alone, as
+ * session-only keys: those pictures last until the page closes and are never kept, since
+ * a picture given to the wrong person would be worse than choosing it again.
  */
 function avatarKeys(data: ViberExport) {
-  const account = normalizeNumber(data.self?.number) ?? data.self?.name?.trim() ?? "unknown";
-  const scope = `viber:account:${encodeURIComponent(account)}`;
+  const account = normalizeNumber(data.self?.number);
+  const scope = account
+    ? `viber:account:${encodeURIComponent(account)}`
+    : `${SESSION_AVATAR_PREFIX}viber:${randomId()}`;
   const byNumber = (number: string | undefined) => {
     const normalized = normalizeNumber(number);
     return normalized ? `viber:tel:${normalized}` : undefined;

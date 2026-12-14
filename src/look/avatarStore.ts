@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { create } from "zustand";
+import { SESSION_AVATAR_PREFIX } from "../model/chat";
 
 /**
  * Pictures the user chose for people, by their ID in the export (a Skype ID such as
@@ -9,6 +10,9 @@ import { create } from "zustand";
 
 const DB_NAME = "chatlens-avatars";
 const STORE = "avatars";
+// Pictures under a session-only key are shown but never stored (see ChatPerson.avatarKey)
+const isSessionOnly = (id: string) => id.startsWith(SESSION_AVATAR_PREFIX);
+
 /** A profile picture doesn't need more; this keeps a stray huge file out of the database. */
 export const MAX_AVATAR_BYTES = 5 * 1024 * 1024;
 
@@ -167,9 +171,10 @@ export const useAvatarStore = create<AvatarState>((set, get) => ({
       const blob = new Blob([file], { type: file.type });
       let result: SavePictureResult;
       try {
-        result = (await withStore("readwrite", (store) => store.put(blob, id)))
-          ? "saved"
-          : "session-only";
+        result =
+          !isSessionOnly(id) && (await withStore("readwrite", (store) => store.put(blob, id)))
+            ? "saved"
+            : "session-only";
       } catch (error) {
         console.warn("[avatars] Couldn't store the picture; it lasts until the page closes", error);
         result = "session-only";
@@ -188,7 +193,7 @@ export const useAvatarStore = create<AvatarState>((set, get) => ({
     inTurn(async () => {
       bump(id);
       try {
-        await withStore("readwrite", (store) => store.delete(id));
+        if (!isSessionOnly(id)) await withStore("readwrite", (store) => store.delete(id));
       } catch (error) {
         console.warn("[avatars] Couldn't remove the stored picture", error);
         return false;
