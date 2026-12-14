@@ -43,9 +43,17 @@ export async function uploadFolder(page: Page, folder: string) {
   await Promise.race([upload, page.locator("[data-conversation-id]").first().waitFor()]);
 }
 
-/** Whether two elements' boxes on screen overlap. */
+/**
+ * Whether two elements' boxes on screen overlap. Both are measured in the same instant,
+ * so a list that is still scrolling can't put one of them somewhere else in between.
+ */
 export async function overlaps(a: Locator, b: Locator): Promise<boolean> {
-  const [x, y] = [await a.boundingBox(), await b.boundingBox()];
-  if (!x || !y) throw new Error("An element has no box");
-  return x.x < y.x + y.width && y.x < x.x + x.width && x.y < y.y + y.height && y.y < x.y + x.height;
+  const other = await b.elementHandle();
+  if (!other) throw new Error("An element isn't in the page");
+  return a.evaluate((element, second) => {
+    const x = element.getBoundingClientRect();
+    const y = second.getBoundingClientRect();
+    if (!x.width || !x.height || !y.width || !y.height) throw new Error("An element has no box");
+    return x.left < y.right && y.left < x.right && x.top < y.bottom && y.top < x.bottom;
+  }, other);
 }
