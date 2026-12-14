@@ -41,6 +41,7 @@ No installation required • Runs in your browser • Privacy-first
 - 🧩 **Teams export support** – Also works with Microsoft Teams exports that share the same (or very similar) `messages.json` structure
 - 🟣 **Viber export support** – Also opens the `viber_export.json` written by the [ViberPC-Export](https://github.com/sVathis/ViberPC-Export) tool, with its photos, videos, voice messages, files, stickers, quotes and reactions (see [Opening a Viber export](#opening-a-viber-export)). It is shown in a look close to Viber's: purple accent, rounded bubbles, group avatars, a voice-message player and click-to-jump quotes.
 - 🔍 **Message Search** – Search the open conversation with real-time filtering, match highlighting, and result navigation. A search covers the whole conversation, including messages not loaded yet and the text of quoted messages; matching ignores upper and lower case but is otherwise exact (accents and spacing must match)
+- 🌗 **Light and dark** – Follows your browser's (or system's) light or dark setting. The sun/moon button at the top of the sidebar overrides it with Light or Dark, remembered in this browser, and **Match browser** goes back to following the setting
 - ⚡ **Performance Optimised** – Virtual scrolling, lazy loading, and memory-efficient rendering for smooth browsing
 
 ### 💬 Supported Message Types
