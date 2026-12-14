@@ -16,6 +16,7 @@ import { MESSAGE_TEXT_STYLE } from "../../constants/messageBubble";
 import { highlightSearchMatch } from "../../utils/messageSearch";
 import { AttachmentContent } from "./AttachmentContent";
 import { ContactAvatar } from "./ContactAvatar";
+import { usePersonAvatarKey } from "../../look/avatarKeys";
 import { CopyMessageLinkButton } from "./CopyMessageLinkButton";
 import { MediaMessage } from "./MediaMessage";
 import type { MessageBubbleProps } from "./MessageBubble";
@@ -211,10 +212,12 @@ export function ViberMessageBubble({
     ? highlightSearchMatch(message.content, searchQuery)
     : message.content;
 
-  const copyLink = (placement: "start" | "end") =>
+  const copyLink = (placement: "start" | "end" | "inline") =>
     onCopyLink ? (
       <CopyMessageLinkButton messageId={message.id} onCopy={onCopyLink} placement={placement} />
     ) : null;
+
+  const avatarKey = usePersonAvatarKey(message.from);
 
   if (message.type === "system" || message.type === "notice") {
     return <CenterPill html={highlighted} copyLink={copyLink("end")} reactions={message.reactions} />;
@@ -233,7 +236,6 @@ export function ViberMessageBubble({
   const isSticker = message.type === "media" && message.sticker === true;
   const showAvatarColumn = isGroup && !isOwner;
   const color = avatarColor(message.from);
-  const sidePlacement = isOwner ? "start" : "end";
   const quoteBackground = isOwner ? VIBER_QUOTE_OWN : VIBER_QUOTE_OTHER;
   const quote = message.quote ? (
     <QuoteBlock
@@ -285,7 +287,6 @@ export function ViberMessageBubble({
           isOwner={isOwner}
           sticker={isSticker}
         />
-        {copyLink(sidePlacement)}
         {caption}
         {time}
       </Box>
@@ -319,7 +320,6 @@ export function ViberMessageBubble({
         {message.contactCard && <ContactLine card={message.contactCard} />}
         {caption}
         {time}
-        {copyLink(sidePlacement)}
       </Paper>
     );
   }
@@ -343,7 +343,7 @@ export function ViberMessageBubble({
       >
         {showAvatarColumn &&
           (showTimestamp ? (
-            <ContactAvatar id={message.from} name={name} size={AVATAR_SIZE} editable />
+            <ContactAvatar id={avatarKey} name={name} size={AVATAR_SIZE} editable />
           ) : (
             <Box w={AVATAR_SIZE} style={{ flexShrink: 0 }} aria-hidden />
           ))}
@@ -368,6 +368,8 @@ export function ViberMessageBubble({
           >
             <Box style={{ minWidth: 0, flex: "0 1 auto" }}>{content}</Box>
             {!isSticker && <HeartButton />}
+            {/* Its own place after the heart, so the two never overlap */}
+            {copyLink("inline")}
           </Box>
           {message.reactions && (
             <ReactionChips reactions={message.reactions} align={isOwner ? "end" : "start"} />

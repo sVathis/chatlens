@@ -10,6 +10,7 @@ import { useOpenConversation } from "../../hooks/useDeepLinkNavigation";
 import { useSource } from "../../hooks/useSource";
 import { useLook } from "../../look";
 import { ContactAvatar } from "../Message/ContactAvatar";
+import { conversationAvatarKey } from "../../look/avatarKeys";
 import { conversationLabel } from "../../utils/conversationLabel";
 import { formatRelativeTime } from "../../utils/dateFormat";
 import type { ChatConversation } from "../../model/chat";
@@ -33,6 +34,7 @@ const ConversationItem = memo(function ConversationItem({
 	onSelect: (id: string) => void;
 }) {
 	const look = useLook();
+	const exportData = useExportData();
 	const messageCount = conversation.messages.length;
 	const preview = source.preview(conversation.messages, ownerId);
 	const label = conversationLabel(conversation);
@@ -67,7 +69,7 @@ const ConversationItem = memo(function ConversationItem({
 				// A chat with one person shows that person's picture: Skype names the chat by
 				// their ID, Viber gives it separately
 				<ContactAvatar
-					id={conversation.contactId ?? conversation.id}
+					id={conversationAvatarKey(exportData, conversation)}
 					name={displayName}
 					size={look.id === "viber" ? 44 : 36}
 				/>

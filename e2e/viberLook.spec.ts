@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { crc32, deflateSync } from "node:zlib";
 import { CHATLENS_E2E_BASE_URL } from "../playwright.config";
 import type { ViberExport, ViberMessage } from "../src/sources/viber/types";
-import { uploadInput } from "./helpers";
+import { overlaps, uploadInput } from "./helpers";
 
 // A synthetic Viber export: one chat laid out like a typical exchange. No real content.
 const at = (h: number, m: number) => new Date(2023, 4, 24, h, m).getTime();
@@ -107,6 +107,17 @@ test("shows a Viber chat like Viber for desktop, with a picture chosen for the c
   await expect(call.locator("[data-call-time]")).toHaveText("8:37 PM");
   await expect(call).toHaveCSS("background-color", "rgb(117, 116, 119)");
   await page.screenshot({ path: testInfo.outputPath("viber-initials.png") });
+
+  // On hover, the copy-link button shows in a place of its own, clear of the heart, for
+  // other people's messages and mine
+  for (const row of [page.locator("[data-viber-row]").nth(1), page.locator("[data-viber-row]").nth(0)]) {
+    await row.hover();
+    const link = row.locator(".chatlens-copy-link");
+    await expect(link).toHaveCSS("opacity", "1");
+    expect(await overlaps(link, row.locator("[data-viber-heart]"))).toBe(false);
+    expect(await overlaps(link, row.locator("[data-viber-bubble]"))).toBe(false);
+  }
+  await page.mouse.move(0, 0);
 
   // Choose a picture through the header's avatar
   await header.getByRole("button", { name: "Picture of Alice Example" }).click();

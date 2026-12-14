@@ -3,7 +3,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { crc32, deflateSync } from "node:zlib";
 import { CHATLENS_E2E_BASE_URL } from "../playwright.config";
-import { uploadFolder, uploadInput } from "./helpers";
+import { overlaps, uploadFolder, uploadInput } from "./helpers";
 
 // A synthetic Skype export: one chat, laid out like a typical exchange. No real content.
 const OWNER = "8:live:.cid.synthetic-owner";
@@ -190,6 +190,12 @@ test("keeps every message's time and readable media text in the Skype look", asy
   await expect(time).toHaveCSS("opacity", "0");
   await second.hover();
   await expect(time).toHaveCSS("opacity", "1");
+  // The copy-link button shows too, clear of the smiley and the time
+  const link = second.locator(".chatlens-copy-link");
+  await expect(link).toHaveCSS("opacity", "1");
+  expect(await overlaps(link, second.locator("[data-skype-smiley]"))).toBe(false);
+  expect(await overlaps(link, time)).toBe(false);
+  expect(await overlaps(link, second.locator("[data-skype-bubble]"))).toBe(false);
   await expect(second.locator("[data-skype-full-time]")).toHaveAttribute(
     "title",
     /^Wednesday,? 24 May 2023,? (at )?1:12:00\s?pm$/i,

@@ -4,7 +4,7 @@ import { avatarColor, initials } from "../../look/avatar";
 import { MAX_AVATAR_BYTES, useAvatarStore, useAvatarUrl } from "../../look/avatarStore";
 
 interface ContactAvatarProps {
-  /** The person's ID in the export: the picture is stored under it. */
+  /** Where the picture is stored: a person's or a chat's avatar key (see look/avatarKeys). */
   id: string;
   name: string | null | undefined;
   size: number;
@@ -30,6 +30,7 @@ export function ContactAvatar({ id, name, size, editable = false }: ContactAvata
       color="white"
       alt={label}
       data-contact-avatar
+      data-avatar-key={id}
       data-has-picture={url ? true : undefined}
       data-picture-unsaved={unsaved || undefined}
       styles={{

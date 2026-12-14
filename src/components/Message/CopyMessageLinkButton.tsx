@@ -6,13 +6,18 @@ import { COPY_FEEDBACK_DURATION } from "../../constants/deepLink";
 interface CopyMessageLinkButtonProps {
   messageId: string;
   onCopy: (messageId: string) => Promise<boolean>;
-  /** Side of the bubble to sit on, outside it. The bubble must be `position: relative`. */
-  placement: "start" | "end";
+  /**
+   * Side of the bubble to sit on, outside it (the bubble must be `position: relative`), or
+   * "inline": in the flow beside the bubble, in a place of its own, for looks that put
+   * something else beside the bubble.
+   */
+  placement: "start" | "end" | "inline";
 }
 
 const PLACEMENT_STYLES: Record<CopyMessageLinkButtonProps["placement"], React.CSSProperties> = {
   start: { position: "absolute", right: "100%", top: "50%", transform: "translateY(-50%)", marginRight: 4 },
   end: { position: "absolute", left: "100%", top: "50%", transform: "translateY(-50%)", marginLeft: 4 },
+  inline: { flexShrink: 0 },
 };
 
 /**
