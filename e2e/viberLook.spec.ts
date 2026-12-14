@@ -20,10 +20,14 @@ const messages: ViberMessage[] = [
   text("me", at(14, 32), "A synthetic message of mine that runs over two lines, so the bubble's width and its lines can be compared with Viber's.", { edited: true }),
   text("alice", at(14, 37), "Short synthetic reply."),
   text("alice", at(14, 37), "Another synthetic line."),
+  text("alice", at(14, 37), "A longer synthetic message from Alice, written to run over three lines of the quote panel when it is quoted in a reply, so that the panel's width, its padding and the height of its lines can be compared with Viber's."),
 ];
 messages.push(
   text("me", at(14, 38), "Answering the short one.", {
     replyTo: { text: "Short synthetic reply.", messageId: messages[1].id },
+  }),
+  text("me", at(14, 38), "A synthetic answer to the long message, itself long enough to take up two lines under the quote panel.", {
+    replyTo: { text: "A longer synthetic message from Alice, written to run over three lines of the quote panel when it is quoted in a reply, so that the panel's width, its padding and the height of its lines can be compared with Viber's.", messageId: messages[3].id },
   }),
   text("alice", at(14, 39), "One more synthetic message from Alice."),
   { id: nextId++, timestamp: at(20, 37), peerId: 2, kind: "call" },
@@ -77,7 +81,7 @@ test("shows a Viber chat like Viber for desktop, with a picture chosen for the c
   await page.setViewportSize({ width: 1400, height: 820 });
   await page.goto(CHATLENS_E2E_BASE_URL);
   await uploadInput(page).setInputFiles(upload);
-  await expect(page.locator("[data-viber-row]")).toHaveCount(5);
+  await expect(page.locator("[data-viber-row]")).toHaveCount(7);
 
   // Header: the person's initials (no picture yet), name and number
   const header = page.locator("[data-message-header]");
@@ -95,12 +99,32 @@ test("shows a Viber chat like Viber for desktop, with a picture chosen for the c
   );
   // The time inside each bubble, "Edited" on the edited one, and a heart beside each
   await expect(bubbles.nth(0).locator("[data-bubble-time]")).toHaveText("Edited 2:32 PM");
-  await expect(page.locator("[data-viber-heart]")).toHaveCount(5);
+  await expect(page.locator("[data-viber-heart]")).toHaveCount(7);
   // My reply quotes Alice, by name, in a darker blue panel, with the reply arrow
-  const reply = bubbles.nth(3);
+  const reply = bubbles.nth(4);
   await expect(reply.locator("[data-quote-author]")).toHaveText("Alice Example");
   await expect(reply.locator("[data-quote]")).toHaveCSS("background-color", "rgb(204, 227, 249)");
   await expect(reply.locator("[data-reply-mark]")).toBeVisible();
+
+  // A long quote, as Viber lays it out: a panel across the bubble, 10px from its edges,
+  // with a 4px dark bar, the author in bold and the text at the size of the message's
+  const longReply = bubbles.nth(5);
+  const panel = longReply.locator("[data-viber-quote]");
+  await expect(panel).toHaveCSS("border-left-width", "4px");
+  await expect(panel).toHaveCSS("border-left-color", "rgb(50, 50, 50)");
+  await expect(panel.locator("[data-quote-author]")).toHaveCSS("font-weight", "600");
+  await expect(panel.locator("[data-quote-text]")).toHaveCSS("font-size", "16px");
+  const bubbleBox = (await longReply.boundingBox())!;
+  const panelBox = (await panel.boundingBox())!;
+  // (The bubble has a 1px border)
+  expect(Math.round(panelBox.x - bubbleBox.x)).toBe(11);
+  expect(Math.round(bubbleBox.x + bubbleBox.width - (panelBox.x + panelBox.width))).toBe(11);
+  expect(Math.round(panelBox.y - bubbleBox.y)).toBe(11);
+  // The author's line and three lines of text
+  expect(Math.round(panelBox.height)).toBe(4 * 24 + 18);
+  // The quoted message is in the chat: clicking the quote is how to get to it
+  await expect(panel).toHaveAttribute("role", "button");
+  await expect(panel).toHaveAttribute("data-quote-id", String(messages[3].id));
   // The call: a grey pill with white text that can be read
   const call = page.locator("[data-viber-call]");
   await expect(call).toContainText("Call with Alice Example");

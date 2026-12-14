@@ -7,8 +7,6 @@ import {
   VIBER_CALL_PILL,
   VIBER_FONT,
   VIBER_META_COLOR,
-  VIBER_QUOTE_OTHER,
-  VIBER_QUOTE_OWN,
   formatViberFullTime,
   formatViberTime,
 } from "../../look/viber";
@@ -20,7 +18,8 @@ import { usePersonAvatarKey } from "../../look/avatarKeys";
 import { CopyMessageLinkButton } from "./CopyMessageLinkButton";
 import { MediaMessage } from "./MediaMessage";
 import type { MessageBubbleProps } from "./MessageBubble";
-import { ContactLine, ForwardedNote, LinkCard, LocationLine, QuoteBlock } from "./MessageParts";
+import { ContactLine, ForwardedNote, LinkCard, LocationLine } from "./MessageParts";
+import { ViberQuote } from "./ViberQuote";
 import { ReactionChips } from "./ReactionChips";
 import type { Reaction } from "../../model/chat";
 
@@ -236,14 +235,14 @@ export function ViberMessageBubble({
   const isSticker = message.type === "media" && message.sticker === true;
   const showAvatarColumn = isGroup && !isOwner;
   const color = avatarColor(message.from);
-  const quoteBackground = isOwner ? VIBER_QUOTE_OWN : VIBER_QUOTE_OTHER;
+  const isMedia = message.type === "media" && !!message.mediaUrl;
   const quote = message.quote ? (
-    <QuoteBlock
+    <ViberQuote
       quote={message.quote}
-      background={quoteBackground}
-      padding={{ x: 10, y: 6, radius: 8 }}
-      fontSize={16}
+      isOwner={isOwner}
       searchQuery={searchQuery}
+      // In a bubble the panel sits 10px from its edges, inside the 14px of the text
+      inset={isMedia ? 0 : 4}
     />
   ) : null;
 
