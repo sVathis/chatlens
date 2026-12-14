@@ -8,6 +8,7 @@ import { viberLook } from "../look";
 import { useAvatarStore } from "../look/avatarStore";
 import { formatViberDateTime } from "../look/viber";
 import { useMessageStore } from "../store/messageStore";
+import { filterMessages } from "../utils/messageSearch";
 import { installLayout } from "./fixtures/layout";
 import { renderApp, renderInApp, unmountApp, waitFor } from "./fixtures/renderApp";
 import sample from "./fixtures/viberSample.json";
@@ -389,5 +390,81 @@ describe("the copy-link button", () => {
     expect(link.style.position).not.toBe("absolute");
     expect(heart.parentElement).toBe(link.parentElement);
     expect(heart.compareDocumentPosition(link) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+});
+
+describe("a Viber quote", () => {
+  const LONG = Array.from({ length: 10 }, (_, i) => `Synthetic line ${i + 1}`).join("\n") + "\nthe needle";
+  // Alice's first message becomes long, and the owner's reply (102) quotes all of it
+  const longQuote = (data: ViberExport) => {
+    const messages = data.chats.find((c) => c.id === 10)!.messages;
+    messages.find((m) => m.id === 101)!.text = LONG;
+    messages.find((m) => m.id === 102)!.replyTo = { text: LONG, messageId: 101 };
+  };
+
+  async function renderReply(searchQuery = "") {
+    const chat = loadExport(longQuote);
+    useMessageStore.getState().setExportData(chat);
+    const conversation = chat.conversations.find((c) => c.id === DIRECT)!;
+    const [reply] = processForDisplay(
+      viberSource,
+      conversation.messages.filter((m) => m.id === "102"),
+      { ownerId: chat.ownerId, swapped: false, mediaFiles: chat.mediaFiles },
+    );
+    renderInApp(<MessageBubble message={reply} showSender showTimestamp searchQuery={searchQuery} />);
+    await waitFor(() => document.querySelector("[data-viber-quote]") !== null, "the quote");
+    return document.querySelector<HTMLElement>("[data-viber-quote]")!;
+  }
+  const isClamped = (element: Element) =>
+    element.hasAttribute("data-line-clamp") || /line-clamp/.test(element.getAttribute("style") ?? "");
+
+  it("is a panel at the top of the bubble: the author in bold, then their text, cut to a few lines", async () => {
+    const quote = await renderReply();
+    expect(document.querySelector("[data-viber-bubble]")!.firstElementChild).toBe(quote);
+    expect(quote.querySelector("[data-quote-author]")?.textContent).toBe("Alice Example");
+    const text = quote.querySelector("[data-quote-text]")!;
+    expect(text.textContent).toBe(LONG);
+    expect(isClamped(text)).toBe(true);
+    // (Its colours and bar are checked in a real browser: e2e/viberLook.spec.ts)
+  });
+
+  it("is found by search, marked, and shown whole so the match can be seen", async () => {
+    const chat = loadExport(longQuote);
+    const conversation = chat.conversations.find((c) => c.id === DIRECT)!;
+    const shown = processForDisplay(viberSource, conversation.messages, {
+      ownerId: chat.ownerId,
+      swapped: false,
+      mediaFiles: chat.mediaFiles,
+    });
+    // The quoted message and the reply that quotes it
+    expect(filterMessages(shown, "needle").map((m) => m.id).sort()).toEqual(["101", "102"]);
+
+    const quote = await renderReply("needle");
+    const text = quote.querySelector("[data-quote-text]")!;
+    expect(isClamped(text)).toBe(false);
+    expect(text.querySelector("mark")?.textContent).toBe("needle");
+    expect(text.textContent).toBe(LONG);
+  });
+
+  it("is rendered as text, whatever it contains", async () => {
+    const chat = loadExport((data) => {
+      const messages = data.chats.find((c) => c.id === 10)!.messages;
+      messages.find((m) => m.id === 102)!.replyTo = { text: "<img src=x onerror=alert(1)> words" };
+    });
+    useMessageStore.getState().setExportData(chat);
+    const conversation = chat.conversations.find((c) => c.id === DIRECT)!;
+    const [reply] = processForDisplay(
+      viberSource,
+      conversation.messages.filter((m) => m.id === "102"),
+      { ownerId: chat.ownerId, swapped: false, mediaFiles: chat.mediaFiles },
+    );
+    renderInApp(<MessageBubble message={reply} showSender showTimestamp />);
+    await waitFor(() => document.querySelector("[data-viber-quote]") !== null, "the quote");
+    const quote = document.querySelector("[data-viber-quote]")!;
+    expect(quote.querySelector("img")).toBeNull();
+    expect(quote.querySelector("[data-quote-text]")?.textContent).toContain("<img src=x");
+    // Not in the export: no author to name, and nowhere to jump
+    expect(quote.querySelector("[data-quote-author]")).toBeNull();
+    expect(quote.getAttribute("role")).toBeNull();
   });
 });

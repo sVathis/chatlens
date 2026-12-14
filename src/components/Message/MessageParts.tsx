@@ -15,30 +15,19 @@ export function ForwardedNote() {
 }
 
 /**
- * The message this one replies to, as a quote inside the bubble. Its text is plain text
+ * The message this one replies to, as a quote inside the bubble, in the default look
+ * (the Skype and Viber looks have their own: SkypeQuote and ViberQuote). Its text is plain text
  * (React escapes it), cut to a few lines. When the quoted message is in the conversation,
  * clicking the quote (or pressing Enter on it) scrolls to that message.
  */
 export function QuoteBlock({
   quote,
-  background = "rgba(127, 127, 127, 0.18)",
-  padding = { x: 8, y: 4, radius: 4 },
-  fontSize,
   searchQuery,
 }: {
   quote: NonNullable<ProcessedMessage["quote"]>;
-  /** Behind the quote; the default suits any bubble. */
-  background?: string;
-  padding?: { x: number; y: number; radius: number };
-  /** In pixels, for the author and the text; the default is small. */
-  fontSize?: number;
   /** Marks the parts of the quoted text that match the search. */
   searchQuery?: string;
 }) {
-  const authorSize = fontSize ? { fz: fontSize } : { size: "sm" };
-  const textSize = fontSize
-    ? { fz: fontSize, lh: `${Math.round(fontSize * 1.4)}px` }
-    : { size: quote.author ? "sm" : "xs" };
   const look = useLook();
   const jumpProps = useQuoteJump(quote.messageId);
   const jump = jumpProps.onClick;
@@ -48,23 +37,23 @@ export function QuoteBlock({
       data-quote
       data-quote-id={quote.messageId}
       mb={6}
-      px={padding.x}
-      py={padding.y}
+      px={8}
+      py={4}
       {...jumpProps}
       style={{
         borderLeft: `3px solid ${look.quoteBar}`,
-        borderRadius: padding.radius,
-        background,
+        borderRadius: 4,
+        background: "rgba(127, 127, 127, 0.18)",
         cursor: jump ? "pointer" : undefined,
       }}
     >
       {quote.author && (
-        <Text {...authorSize} fw={600} lineClamp={1} data-quote-author>
+        <Text size="sm" fw={600} lineClamp={1} data-quote-author>
           {quote.author}
         </Text>
       )}
       <Text
-        {...textSize}
+        size={quote.author ? "sm" : "xs"}
         // Shown whole while a search matches in it, so the match isn't cut off
         lineClamp={textMatchesSearch(quote.text, searchQuery) ? undefined : 3}
         style={{ whiteSpace: "pre-wrap", wordBreak: "break-word" }}
