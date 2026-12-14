@@ -22,6 +22,7 @@ import { ContactLine, ForwardedNote, LinkCard, LocationLine } from "./MessagePar
 import { ViberQuote } from "./ViberQuote";
 import { ReactionChips } from "./ReactionChips";
 import type { Reaction } from "../../model/chat";
+import { DateTimeText } from "./MessageParts";
 
 const AVATAR_SIZE = 32;
 const TEXT_STYLE = { ...MESSAGE_TEXT_STYLE, fontSize: 16, lineHeight: "24px", wordSpacing: "normal" };
@@ -46,10 +47,11 @@ function BubbleTime({
       ta="right"
       data-bubble-time
       title={formatViberFullTime(timestamp)}
-      style={{ lineHeight: "18px", whiteSpace: "nowrap", color: VIBER_META_COLOR }}
+      // Wraps between "Edited", the date and the time in a bubble too narrow for one line
+      style={{ lineHeight: "18px", color: VIBER_META_COLOR }}
     >
       {edited && <span data-edited>Edited </span>}
-      {formatViberDateTime(timestamp)}
+      <DateTimeText text={formatViberDateTime(timestamp)} />
       {reply && (
         <IconArrowBackUp
           size={15}
@@ -163,7 +165,7 @@ function CallPill({
         <Box style={{ minWidth: 0 }}>
           <Text fz={16} lh="22px" c="#ffffff" dangerouslySetInnerHTML={{ __html: html }} />
           <Text fz={13} lh="18px" c="#ffffff" data-call-time>
-            {formatViberDateTime(timestamp)}
+            <DateTimeText text={formatViberDateTime(timestamp)} />
           </Text>
         </Box>
         <Box
@@ -331,6 +333,7 @@ export function ViberMessageBubble({
       pb={2}
       px={18}
       data-viber-row
+      className="viber-row"
       style={{ fontFamily: VIBER_FONT }}
     >
       <Box
@@ -350,9 +353,8 @@ export function ViberMessageBubble({
         <Stack
           gap={0}
           align={isOwner ? "flex-end" : "flex-start"}
-          // A share of the pane, with no fixed limit: on a wide window a long message
-          // takes fewer lines, so more of it fits in one screenshot
-          style={{ minWidth: 0, maxWidth: "75%" }}
+          // Its width is in messageLooks.css: a share of a wide pane, all of a narrow one
+          className="viber-stack"
         >
           {!isOwner && showSender && isGroup && name && (
             <Text size="xs" fw={600} mb={3} ml={4} data-sender-name style={{ color }}>

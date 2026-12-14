@@ -17,6 +17,7 @@ import { ReactionChips } from "./ReactionChips";
 import { AttachmentContent } from "./AttachmentContent";
 import {
   ContactLine,
+  DateTimeText,
   ForwardedNote,
   LinkCard,
   LocationLine,
@@ -37,6 +38,30 @@ export interface MessageBubbleProps {
   onCopyLink?: (messageId: string) => Promise<boolean>;
 }
 
+/** When a call, system message or notice happened, for looks that say so under each one. */
+export interface EventTime {
+  text: string;
+  /** The tooltip: the same moment, written out in full. */
+  full: string;
+}
+
+function EventTimeLine({ time, timestamp }: { time: EventTime; timestamp: string }) {
+  return (
+    <Text
+      component="time"
+      dateTime={timestamp}
+      display="block"
+      size="xs"
+      c="dimmed"
+      mt={6}
+      title={time.full}
+      data-event-time
+    >
+      <DateTimeText text={time.text} />
+    </Text>
+  );
+}
+
 export function DefaultMessageBubble({
   message,
   showSender,
@@ -46,7 +71,11 @@ export function DefaultMessageBubble({
   searchQuery = "",
   isHighlighted = false,
   onCopyLink,
-}: MessageBubbleProps) {
+  eventTime,
+}: MessageBubbleProps & {
+  /** Shown under every call, system message and notice, whatever `showTimestamp` says. */
+  eventTime?: EventTime;
+}) {
   const shouldShowName = !message.isOwner && showSender;
   const displayName =
     isRoleSwapped && !message.isOwner ? userDisplayName : message.displayName;
@@ -129,6 +158,7 @@ export function DefaultMessageBubble({
           />
           {copyLink("end")}
         </Box>
+        {eventTime && <EventTimeLine time={eventTime} timestamp={message.timestamp} />}
       </Box>
     );
   }
@@ -160,7 +190,8 @@ export function DefaultMessageBubble({
           {copyLink("end")}
         </Paper>
         {message.reactions && <ReactionChips reactions={message.reactions} />}
-        {showTimestamp && (
+        {eventTime && <EventTimeLine time={eventTime} timestamp={message.timestamp} />}
+        {showTimestamp && !eventTime && (
           <Text
             size="xs"
             c="dimmed"
@@ -204,6 +235,7 @@ export function DefaultMessageBubble({
           </Group>
           {copyLink("end")}
         </Paper>
+        {eventTime && <EventTimeLine time={eventTime} timestamp={message.timestamp} />}
       </Box>
     );
   }

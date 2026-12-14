@@ -178,6 +178,84 @@ test("shows a Viber chat like Viber for desktop, with a picture chosen for the c
   await page.screenshot({ path: testInfo.outputPath("viber-dark.png") });
 });
 
+for (const width of [320, 375, 768]) {
+  test(`dates and times stay whole inside the bubbles in a ${width}px window`, async ({ page }, testInfo) => {
+    // The direct chat (an edited message, a reply, a call) and a group, which has the
+    // sender's picture beside the bubbles as well
+    // In September, the longest month name
+    const inSeptember = messages.map((message) => ({
+      ...message,
+      timestamp: new Date(new Date(message.timestamp).setMonth(8)).getTime(),
+    }));
+    const direct = { ...data.chats[0], messages: inSeptember };
+    const group = { id: 11, title: "Synthetic Group", type: "group" as const, memberIds: [2], messages: inSeptember };
+    for (const chat of [direct, group]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(CHATLENS_E2E_BASE_URL);
+      await uploadInput(page).setInputFiles({
+        ...upload,
+        buffer: Buffer.from(JSON.stringify({ ...data, chats: [chat] })),
+      });
+      await expect(page.locator("[data-viber-row]")).toHaveCount(7);
+      await expect(page.locator("[data-bubble-time]").first()).toHaveText("Edited 24 September 2023, 2:32:00 PM");
+
+      const rows = await page.locator("[data-viber-row]").evaluateAll((elements) =>
+        elements.map((row) => {
+          const box = (selector: string) => {
+            const rect = row.querySelector(selector)?.getBoundingClientRect();
+            return rect ? { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom } : null;
+          };
+          const rowBox = row.getBoundingClientRect();
+          // Each unbreakable half of the date and time
+          const parts = [...row.querySelectorAll("[data-bubble-time] .date-time-part")].map((part) => {
+            const rect = part.getBoundingClientRect();
+            return { left: rect.left, right: rect.right };
+          });
+          return {
+            row: { left: rowBox.left, right: rowBox.right },
+            bubble: box("[data-viber-bubble]"),
+            heart: box("[data-viber-heart]"),
+            copy: box(".chatlens-copy-link"),
+            parts,
+            words: (row.querySelector("[data-viber-bubble]")?.textContent ?? "").length,
+          };
+        }),
+      );
+      for (const row of rows) {
+        const bubble = row.bubble!;
+        // The date and the time are inside the bubble, each in one piece
+        expect(row.parts).toHaveLength(2);
+        for (const part of row.parts) {
+          expect(part.left).toBeGreaterThanOrEqual(bubble.left);
+          expect(part.right).toBeLessThanOrEqual(bubble.right);
+        }
+        // The bubble, the heart and the link button are side by side, inside the row
+        const beside = [bubble, row.heart!, row.copy!].sort((a, b) => a.left - b.left);
+        expect(beside[0].left).toBeGreaterThanOrEqual(row.row.left - 0.5);
+        expect(beside[2].right).toBeLessThanOrEqual(row.row.right + 0.5);
+        expect(beside[0].right).toBeLessThanOrEqual(beside[1].left + 0.5);
+        expect(beside[1].right).toBeLessThanOrEqual(beside[2].left + 0.5);
+        // A long message keeps a bubble wide enough to read
+        if (row.words > 100) expect(bubble.right - bubble.left).toBeGreaterThan(150);
+      }
+      // The call's date and time fit in its pill: each unbreakable half, not only the
+      // line that holds them (which can fit while its text runs out of it)
+      const call = await page.locator("[data-viber-call]").evaluate((pill) => {
+        const box = pill.getBoundingClientRect();
+        const time = pill.querySelector("[data-call-time]")!;
+        const parts = [time, ...time.querySelectorAll(".date-time-part")].map((part) => {
+          const rect = part.getBoundingClientRect();
+          return rect.width > 0 && rect.left >= box.left && rect.right <= box.right;
+        });
+        return { inside: parts, text: time.textContent };
+      });
+      expect(call).toEqual({ inside: [true, true, true], text: "24 September 2023, 8:37:00 PM" });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+      await page.screenshot({ path: testInfo.outputPath(`viber-${chat.type}-${width}.png`) });
+    }
+  });
+}
+
 test("a Viber quote takes you to the quoted message, by mouse and by keyboard", async ({ page }) => {
   // Two quoted messages far up the chat, forty messages before the replies that quote them
   const early = (id: number, minute: number, body: string): ViberMessage => ({

@@ -8,7 +8,7 @@ import {
   getMediaMetadata,
   getMediaType,
 } from "./mediaUtils";
-import { getMessagePreview, processMessages } from "./messageProcessor";
+import { conversationNames, getMessagePreview, processMessages } from "./messageProcessor";
 import type { Message } from "./types";
 
 // The conversation lists in a ChatExport from this adapter are Skype's own messages
@@ -29,7 +29,8 @@ export const skypeSource: SourceAdapter = {
     // Newest first (see toChatExport). The second message is the neighbour a
     // translation pair looks at.
     const [newest, neighbour] = asSkype(messages);
-    return newest ? getMessagePreview(newest, ownerId, neighbour) : "";
+    if (!newest) return "";
+    return getMessagePreview(newest, ownerId, neighbour, conversationNames(asSkype(messages)));
   },
 
   typeOf: (message) => (message as Message).messagetype,
