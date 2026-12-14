@@ -5,6 +5,7 @@ import { getMessagePreview, processMessages } from "../sources/skype/messageProc
 import { extractQuote } from "../sources/skype/quote";
 import type { Message } from "../sources/skype/types";
 import { useMessageStore } from "../store/messageStore";
+import { filterMessages, findMatchingMessageIndices, splitSearchMatches } from "../utils/messageSearch";
 import { installLayout } from "./fixtures/layout";
 import { renderInApp, unmountApp, waitFor } from "./fixtures/renderApp";
 import {
@@ -61,6 +62,7 @@ describe("a Skype quote in a message's content", () => {
       author: "Synthetic Owner",
       timestamp: new Date(seconds(QUOTED_AT) * 1000).toISOString(),
       messageId: "100",
+      conversationId: CONVERSATION_ID,
     });
   });
 
@@ -173,5 +175,140 @@ describe("a Skype reply on screen", () => {
     ]);
     expect(quote.querySelector("img")).toBeNull();
     expect(quote.querySelector("[data-quote-text]")?.textContent).toContain("<img src=x");
+  });
+});
+
+describe("searching replies", () => {
+  const replyMessage = message("200", OTHER_ID, reply("Please send the invoice tomorrow.", "I will."));
+
+  it("finds a reply by a word of the message it quotes", () => {
+    const shown = processMessages([replyMessage], OWNER_ID);
+    expect(filterMessages(shown, "invoice")).toHaveLength(1);
+    expect(findMatchingMessageIndices(shown, "INVOICE")).toEqual([0]);
+    expect(filterMessages(shown, "will")).toHaveLength(1);
+    expect(filterMessages(shown, "absent")).toHaveLength(0);
+  });
+
+  it("marks the match inside the quote, as text, and leaves the reply unmarked", async () => {
+    const [shown] = processMessages([replyMessage], OWNER_ID);
+    renderInApp(<MessageBubble message={shown} showSender showTimestamp searchQuery="invoice" />);
+    await waitFor(() => document.querySelector("[data-skype-quote] mark") !== null, "the mark");
+    const marks = document.querySelectorAll("[data-skype-bubble] mark");
+    expect(marks).toHaveLength(1);
+    expect(marks[0].textContent).toBe("invoice");
+    expect(marks[0].closest("[data-quote-text]")).not.toBeNull();
+    // The whole quote still reads as it did
+    expect(document.querySelector("[data-quote-text]")?.textContent).toBe(
+      "Please send the invoice tomorrow.",
+    );
+  });
+
+  it("cuts text into matches without reading it as HTML or as a pattern", () => {
+    expect(splitSearchMatches("a <b>.x</b> A", "a")).toEqual([
+      { text: "a", match: true },
+      { text: " <b>.x</b> ", match: false },
+      { text: "A", match: true },
+    ]);
+    // A dot in the search is a dot
+    expect(splitSearchMatches("axb a.b", "a.b").filter((part) => part.match)).toEqual([
+      { text: "a.b", match: true },
+    ]);
+    expect(splitSearchMatches("text", "  ")).toEqual([{ text: "text", match: false }]);
+  });
+});
+
+describe("a reply to a photo or file", () => {
+  const photo = (id: string, name: string) =>
+    `<URIObject type="Picture.1" uri="https://api.asm.skype.com/v1/objects/${id}" url_thumbnail="https://api.asm.skype.com/v1/objects/${id}/views/imgt1">` +
+    `To view this shared photo, go to: <a href="https://login.skype.com/login/sso?go=x">link</a>` +
+    `<OriginalName v="${name}"></OriginalName></URIObject>`;
+  const media = new Map([["0-weu-d1-quoted.1.png", new File(["x"], "0-weu-d1-quoted.1.png")]]);
+
+  it("stays a text message: the quoted photo doesn't replace the reply", () => {
+    const content = reply(photo("0-weu-d1-quoted", "holiday.png"), "Nice picture!");
+    const [shown] = processMessages([message("200", OTHER_ID, content)], OWNER_ID, false, media);
+    expect(shown.type).toBe("text");
+    expect(shown.mediaUrl).toBeUndefined();
+    expect(shown.content).toBe("Nice picture!");
+    // The quote names the photo, not the "to view this photo" text of its markup
+    expect(shown.quote?.text).toBe("\u{1F4CE} holiday.png");
+  });
+
+  it("keeps the quote when the reply itself is a photo", async () => {
+    const content = reply("Quoted words", photo("0-weu-d1-quoted", "answer.png"));
+    const [shown] = processMessages([message("200", OTHER_ID, content)], OWNER_ID, false, media);
+    expect(shown.type).toBe("media");
+    expect(shown.mediaUrl).toBe("0-weu-d1-quoted");
+    expect(shown.quote?.text).toBe("Quoted words");
+
+    renderInApp(<MessageBubble message={shown} showSender showTimestamp />);
+    await waitFor(() => document.querySelector("[data-skype-media]") !== null, "the photo");
+    expect(document.querySelector("[data-skype-media] [data-quote-text]")?.textContent).toBe(
+      "Quoted words",
+    );
+  });
+});
+
+describe("a quote of a message that was itself a reply", () => {
+  const nested =
+    '<quote author="live:alice" authorname="Alice" timestamp="1684942000" messageid="2">' +
+    "<legacyquote>[1684942000] Alice: </legacyquote>" +
+    '<quote author="live:bob" authorname="Bob" timestamp="1684941000" messageid="1">' +
+    "<legacyquote>[1684941000] Bob: </legacyquote>Bob's original<legacyquote>\n\n&lt;&lt;&lt; </legacyquote></quote>" +
+    "Alice's answer<legacyquote>\n\n&lt;&lt;&lt; </legacyquote></quote>My reply";
+
+  it("quotes the outer message's own words, by its author, and keeps the reply apart", () => {
+    const { quote, rest } = extractQuote(nested);
+    expect(quote?.author).toBe("Alice");
+    expect(quote?.text).toBe("Alice's answer");
+    expect(quote?.messageId).toBe("2");
+    // Bob's words aren't put in Alice's mouth, and Alice's aren't made part of the reply
+    expect(quote?.text).not.toContain("Bob");
+    expect(rest).toBe("My reply");
+  });
+
+  it("treats tags that don't balance as text, attributing nothing", () => {
+    const broken = '<quote authorname="Alice">Alice says<quote authorname="Bob">Bob says</quote>My reply';
+    const { quote, rest } = extractQuote(broken);
+    expect(quote).toBeUndefined();
+    expect(rest).toBe("Alice saysBob saysMy reply");
+    expect(extractQuote("Stray</quote> text")).toEqual({ rest: "Stray text" });
+  });
+});
+
+describe("where a quote points", () => {
+  const original = message("100", OWNER_ID, "Quoted words", QUOTED_AT);
+  const quoting = (attributes: string) =>
+    message(
+      "200",
+      OTHER_ID,
+      `<quote authorname="Synthetic Owner" messageid="100"${attributes}>Quoted words</quote>The answer`,
+    );
+  const target = (attributes: string) =>
+    processMessages([quoting(attributes), original], OWNER_ID)[0].quote?.messageId;
+  const time = ` timestamp="${seconds(QUOTED_AT)}"`;
+
+  it("is the local message when the conversation and the time are its own", () => {
+    expect(target(`${time} conversation="${CONVERSATION_ID}"`)).toBe("100");
+    // The other person's client names a chat between two people after the owner
+    expect(target(`${time} conversation="${OWNER_ID}"`)).toBe("100");
+    // With or without the ID's type prefix
+    expect(target(`${time} conversation="${CONVERSATION_ID.replace(/^\d+:/, "")}"`)).toBe("100");
+    expect(target(time)).toBe("100");
+  });
+
+  it("is nowhere when the quote is of another conversation, even with an ID used here", () => {
+    expect(target(`${time} conversation="19:another.thread@thread.skype"`)).toBeUndefined();
+  });
+
+  it("is nowhere when the quote's time isn't the local message's", () => {
+    const hourEarlier = ` timestamp="${seconds(QUOTED_AT) - 3600}"`;
+    expect(target(`${hourEarlier} conversation="${CONVERSATION_ID}"`)).toBeUndefined();
+  });
+
+  it("is nowhere when the quote gives nothing to check it by", () => {
+    expect(target("")).toBeUndefined();
+    // The quote itself is still shown
+    expect(processMessages([quoting(""), original], OWNER_ID)[0].quote?.text).toBe("Quoted words");
   });
 });

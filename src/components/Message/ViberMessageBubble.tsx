@@ -243,6 +243,7 @@ export function ViberMessageBubble({
       background={quoteBackground}
       padding={{ x: 10, y: 6, radius: 8 }}
       fontSize={16}
+      searchQuery={searchQuery}
     />
   ) : null;
 

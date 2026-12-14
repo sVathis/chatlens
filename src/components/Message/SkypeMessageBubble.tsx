@@ -107,6 +107,24 @@ export function SkypeMessageBubble(props: MessageBubbleProps) {
     bubble = (
       <Box pos="relative" maw="100%" data-skype-media>
         {message.forwarded && <ForwardedNote />}
+        {message.quote && (
+          // A photo or file sent as a reply: what it replies to, in a bubble of its own
+          <Paper
+            px={13}
+            py={10}
+            mb={4}
+            data-skype-bubble
+            bg={isOwner ? look.ownBubble : look.otherBubble}
+            style={{ width: "fit-content", maxWidth: "100%", color: textColor, borderRadius: look.bubbleRadius }}
+          >
+            <SkypeQuote
+              quote={message.quote}
+              replyTimestamp={message.timestamp}
+              searchQuery={searchQuery}
+              standalone
+            />
+          </Paper>
+        )}
         <MediaMessage mediaId={message.mediaUrl} messageId={message.id} isOwner={isOwner} />
         {caption}
       </Box>
@@ -145,7 +163,13 @@ export function SkypeMessageBubble(props: MessageBubbleProps) {
         }}
       >
         {message.forwarded && <ForwardedNote />}
-        {message.quote && <SkypeQuote quote={message.quote} replyTimestamp={message.timestamp} />}
+        {message.quote && (
+          <SkypeQuote
+            quote={message.quote}
+            replyTimestamp={message.timestamp}
+            searchQuery={searchQuery}
+          />
+        )}
         {body}
         {message.link && <LinkCard link={message.link} />}
         {message.location && <LocationLine location={message.location} />}

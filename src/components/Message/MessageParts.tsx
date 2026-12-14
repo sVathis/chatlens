@@ -1,6 +1,7 @@
 import { Box, Text } from "@mantine/core";
 import type { ProcessedMessage } from "../../types/messages";
 import { useLook } from "../../look";
+import { HighlightedText } from "./HighlightedText";
 import { useQuoteJump } from "../../hooks/useQuoteJump";
 
 /** The "Forwarded" note above a message that was forwarded from elsewhere. */
@@ -22,6 +23,7 @@ export function QuoteBlock({
   background = "rgba(127, 127, 127, 0.18)",
   padding = { x: 8, y: 4, radius: 4 },
   fontSize,
+  searchQuery,
 }: {
   quote: NonNullable<ProcessedMessage["quote"]>;
   /** Behind the quote; the default suits any bubble. */
@@ -29,6 +31,8 @@ export function QuoteBlock({
   padding?: { x: number; y: number; radius: number };
   /** In pixels, for the author and the text; the default is small. */
   fontSize?: number;
+  /** Marks the parts of the quoted text that match the search. */
+  searchQuery?: string;
 }) {
   const authorSize = fontSize ? { fz: fontSize } : { size: "sm" };
   const textSize = fontSize
@@ -59,7 +63,7 @@ export function QuoteBlock({
         </Text>
       )}
       <Text {...textSize} lineClamp={3} style={{ whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
-        {quote.text}
+        <HighlightedText text={quote.text} query={searchQuery} />
       </Text>
     </Box>
   );

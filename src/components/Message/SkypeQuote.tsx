@@ -3,6 +3,7 @@ import { IconArrowBackUp } from "@tabler/icons-react";
 import { formatSkypeFullTime, formatSkypeQuoteTime } from "../../look/skype";
 import type { ProcessedMessage } from "../../types/messages";
 import { useQuoteJump } from "../../hooks/useQuoteJump";
+import { HighlightedText } from "./HighlightedText";
 
 /**
  * The message a Skype message replies to, as Skype shows it at the top of the bubble: a
@@ -12,10 +13,16 @@ import { useQuoteJump } from "../../hooks/useQuoteJump";
 export function SkypeQuote({
   quote,
   replyTimestamp,
+  searchQuery,
+  standalone = false,
 }: {
   quote: NonNullable<ProcessedMessage["quote"]>;
   /** When the reply was sent: the quote's time is written relative to it. */
   replyTimestamp: string;
+  /** Marks the parts of the quoted text that match the search. */
+  searchQuery?: string;
+  /** Not followed by the reply's text in the same bubble (a photo or file): no rule under it. */
+  standalone?: boolean;
 }) {
   const jumpProps = useQuoteJump(quote.messageId);
   const time = quote.timestamp ? formatSkypeQuoteTime(quote.timestamp, replyTimestamp) : "";
@@ -26,11 +33,13 @@ export function SkypeQuote({
       data-quote
       data-skype-quote
       data-quote-id={quote.messageId}
-      mb={12}
-      pb={14}
+      mb={standalone ? 0 : 12}
+      pb={standalone ? 0 : 14}
       {...jumpProps}
       style={{
-        borderBottom: "1px solid light-dark(rgba(0, 0, 0, 0.38), rgba(255, 255, 255, 0.38))",
+        borderBottom: standalone
+          ? undefined
+          : "1px solid light-dark(rgba(0, 0, 0, 0.38), rgba(255, 255, 255, 0.38))",
         cursor: jumpProps.onClick ? "pointer" : undefined,
       }}
     >
@@ -44,7 +53,7 @@ export function SkypeQuote({
           data-quote-text
           style={{ whiteSpace: "pre-wrap", wordBreak: "break-word" }}
         >
-          {quote.text}
+          <HighlightedText text={quote.text} query={searchQuery} />
         </Text>
         {meta && (
           <Text

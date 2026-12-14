@@ -5,7 +5,7 @@ import { extractMediaId } from "./mediaUtils";
 import { parseSkypeEmoji } from "./skypeEmoji";
 import { cleanDisplayName } from "./displayName";
 import { debugLog } from "../../utils/debug";
-import { extractQuote } from "./quote";
+import { extractQuote, type SkypeQuote } from "./quote";
 import {
   CONTENT_PATTERNS,
   PURIFY_CONFIG,
@@ -21,27 +21,8 @@ interface MessageProcessorContext {
   swapRoles: boolean;
   mediaFiles?: Map<string, File>;
   skipIds: Set<string>;
-  /** Every message of the conversation, so a quote only points at one that is there. */
-  messageIds: Set<string>;
-}
-
-/**
- * A text message, with the message it replies to (Skype's <quote> at its start) taken
- * out of the text and kept as the quote.
- */
-function createTextMessage(message: Message, context: MessageProcessorContext): ProcessedMessage {
-  const { quote, rest } = extractQuote(message.content);
-  const processed = createBaseMessage(message, context, parseMessageContent(rest), "text");
-  if (quote) {
-    processed.quote = { text: quote.text };
-    const author = cleanDisplayName(quote.author ?? null);
-    if (author) processed.quote.author = author;
-    if (quote.timestamp) processed.quote.timestamp = quote.timestamp;
-    if (quote.messageId && context.messageIds.has(quote.messageId)) {
-      processed.quote.messageId = quote.messageId;
-    }
-  }
-  return processed;
+  /** Every message of the conversation by ID, so a quote only points at one that is there. */
+  messagesById: Map<string, Message>;
 }
 
 function createBaseMessage(
@@ -63,6 +44,72 @@ function createBaseMessage(
     isOwner,
     originalMessageType: message.messagetype,
   };
+}
+
+/** A Skype ID without its type prefix ("8:live:x" and "live:x" are the same account). */
+const bareId = (id: string) => id.replace(/^\d+:/, "");
+/** How far a quote's time may be from the quoted message's own and still be that message. */
+const QUOTE_TIME_TOLERANCE_MS = 5 * 60 * 1000;
+
+/**
+ * The ID of the message a quote quotes, when it is safely a message of this conversation:
+ * a message with that ID is here, the quote doesn't name another conversation, and the
+ * quote's time is that message's. An ID alone isn't enough, since a quote can be of a
+ * message elsewhere whose ID happens to be used here too; a quote that gives neither a
+ * conversation nor a time can't be checked, and points nowhere.
+ */
+function quotedMessageId(
+  quote: SkypeQuote,
+  message: Message,
+  context: MessageProcessorContext,
+): string | undefined {
+  const target = quote.messageId ? context.messagesById.get(quote.messageId) : undefined;
+  if (!target || (!quote.conversationId && !quote.timestamp)) return undefined;
+
+  if (quote.conversationId) {
+    // In a chat between two people each side names the conversation after the other
+    // person, so a quote written by either of them names this conversation or its owner
+    const named = bareId(quote.conversationId);
+    const here = [message.conversationid, context.userId].map(bareId);
+    if (!here.includes(named)) return undefined;
+  }
+  if (quote.timestamp) {
+    const apart = Math.abs(
+      new Date(quote.timestamp).getTime() - new Date(target.originalarrivaltime).getTime(),
+    );
+    if (!(apart <= QUOTE_TIME_TOLERANCE_MS)) return undefined;
+  }
+  return target.id;
+}
+
+/** The quote as the viewer keeps it on a message. */
+function shownQuote(
+  quote: SkypeQuote,
+  message: Message,
+  context: MessageProcessorContext,
+): NonNullable<ProcessedMessage["quote"]> {
+  const shown: NonNullable<ProcessedMessage["quote"]> = { text: quote.text };
+  const author = cleanDisplayName(quote.author ?? null);
+  if (author) shown.author = author;
+  if (quote.timestamp) shown.timestamp = quote.timestamp;
+  const messageId = quotedMessageId(quote, message, context);
+  if (messageId) shown.messageId = messageId;
+  return shown;
+}
+
+/**
+ * A RichText message. The message it replies to (Skype's <quote> at its start) is taken
+ * out first and kept as the quote, so that what the message is (text, or a photo or file)
+ * is decided by its own content, never by what it quotes.
+ */
+function createRichTextMessage(message: Message, context: MessageProcessorContext): ProcessedMessage {
+  const { quote, rest } = extractQuote(message.content);
+  // A Teams media message has img/video tags with media URLs
+  const processed = extractMediaId(rest)
+    ? handleMediaMessage({ ...message, content: rest }, context)
+    : createBaseMessage(message, context, parseMessageContent(rest), "text");
+  if (quote) processed.quote = shownQuote(quote, message, context);
+  return processed;
 }
 
 /**
@@ -273,14 +320,7 @@ function processMessage(
   }
 
   if (messagetype === "RichText" || messagetype === "RichText/Html") {
-    // Check if this is a Teams media message (has img/video tags with media URLs)
-    const mediaId = extractMediaId(message.content);
-    
-    if (mediaId) {
-      return handleMediaMessage(message, context);
-    }
-
-    return createTextMessage(message, context);
+    return createRichTextMessage(message, context);
   }
 
   if (messagetype.startsWith("ThreadActivity")) {
@@ -373,7 +413,7 @@ export function processMessages(
     swapRoles,
     mediaFiles,
     skipIds: new Set<string>(),
-    messageIds: new Set(messages.map((message) => message.id)),
+    messagesById: new Map(messages.map((message) => [message.id, message])),
   };
 
   const endIndex = maxMessages
@@ -797,7 +837,7 @@ export function getMessagePreview(
         userId,
         swapRoles: false,
         skipIds: new Set(),
-        messageIds: new Set(),
+        messagesById: new Map(),
       };
       return parseCallEvent(message, previewContext);
     } catch (error) {
