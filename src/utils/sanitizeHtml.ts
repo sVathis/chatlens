@@ -10,8 +10,10 @@ import type { ProcessedMessage } from "../types/messages";
  * To let messages show more (e.g. images), widen this list deliberately.
  */
 export const MESSAGE_HTML_CONFIG = {
-  ALLOWED_TAGS: ["strong", "a", "br", "sup", "em"],
-  ALLOWED_ATTR: ["href", "target", "rel"],
+  // "abbr" with "title" carries a tooltip (text only), e.g. the name a call record has
+  // for someone the conversation shows under another name
+  ALLOWED_TAGS: ["strong", "a", "br", "sup", "em", "abbr"],
+  ALLOWED_ATTR: ["href", "target", "rel", "title"],
 };
 
 /** Makes HTML from a chat export safe to render as it is. */
