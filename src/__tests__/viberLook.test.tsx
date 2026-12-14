@@ -187,9 +187,9 @@ describe("a Viber group chat", () => {
     await openChat(GROUP, "210");
     const time = rowOf("207")!.querySelector("[data-bubble-time]")!;
     // 207 was edited: the note comes before the clock time
-    // As Viber writes it: "Edited 2:32 PM"
-    expect(time.textContent).toMatch(/^Edited \d{1,2}:\d\d [AP]M$/);
-    expect(rowOf("206")!.querySelector("[data-bubble-time]")?.textContent).toMatch(/^\d{1,2}:\d\d [AP]M$/);
+    // "Edited", then the date and the time
+    expect(time.textContent).toMatch(/^Edited \d{1,2} [A-Z][a-z]+ \d{4}, \d{1,2}:\d\d:\d\d [AP]M$/);
+    expect(rowOf("206")!.querySelector("[data-bubble-time]")?.textContent).toMatch(/^\d{1,2} [A-Z][a-z]+ \d{4}, \d{1,2}:\d\d:\d\d [AP]M$/);
     // The date is a title on hover and a pill above the day
     expect(time.getAttribute("title")).toMatch(/\d{4}/);
     expect(document.querySelector("[data-date-row]")?.textContent).toMatch(/\d{4}/);

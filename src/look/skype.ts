@@ -9,15 +9,15 @@ export const SKYPE_AVATAR_GAP = 12;
 /** Where other people's bubbles start: the row's padding, then the avatar column. */
 export const SKYPE_CONTENT_INSET = 16 + SKYPE_AVATAR_SIZE + SKYPE_AVATAR_GAP;
 
-const TIME = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", hour12: true });
+// To the second: the times are kept as a record of when each message was sent
+const TIME = new Intl.DateTimeFormat("en-US", {
+  hour: "numeric",
+  minute: "2-digit",
+  second: "2-digit",
+  hour12: true,
+});
 const WEEKDAY = new Intl.DateTimeFormat("en-GB", { weekday: "long" });
 const MONTH = new Intl.DateTimeFormat("en-GB", { month: "long" });
-
-/** The time as Skype shows it above a message: "12:48 PM". */
-export function formatSkypeTime(timestamp: string): string {
-  const date = new Date(timestamp);
-  return Number.isNaN(date.getTime()) ? "" : TIME.format(date);
-}
 
 const FULL = new Intl.DateTimeFormat("en-GB", {
   weekday: "long",
@@ -39,22 +39,13 @@ export function formatSkypeFullTime(timestamp: string): string {
 const DAY = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long", year: "numeric" });
 
 /**
- * When a quoted message was sent, under its quote. Skype writes it relative to now
- * ("Yesterday at 6:26 PM"), which means nothing in an archive, so it is relative to the
- * reply instead: the time alone on the reply's own day, "Yesterday at" the day before,
- * else the date.
+ * The date and time shown with a message: "24 May 2023, 12:48:05 PM". Skype shows the time
+ * alone, with the date on a line further up the chat; an archive is read and screenshot
+ * a few messages at a time, so every message carries its own date.
  */
-export function formatSkypeQuoteTime(quoted: string, reply: string): string {
-  const date = new Date(quoted);
-  if (Number.isNaN(date.getTime())) return "";
-  const time = TIME.format(date);
-  const replyDate = new Date(reply);
-  if (Number.isNaN(replyDate.getTime())) return `${DAY.format(date)}, ${time}`;
-  const dayOf = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-  const days = Math.round((dayOf(replyDate) - dayOf(date)) / 86_400_000);
-  if (days === 0) return time;
-  if (days === 1) return `Yesterday at ${time}`;
-  return `${DAY.format(date)}, ${time}`;
+export function formatSkypeDateTime(timestamp: string): string {
+  const date = new Date(timestamp);
+  return Number.isNaN(date.getTime()) ? "" : `${DAY.format(date)}, ${TIME.format(date)}`;
 }
 
 /** A day as Skype writes it above its messages: "Wednesday, 24 May, 2023". */

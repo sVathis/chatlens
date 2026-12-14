@@ -94,7 +94,7 @@ test("shows a Viber chat like Viber for desktop, with a picture chosen for the c
     "rgb(250, 248, 249)",
   );
   // The time inside each bubble, "Edited" on the edited one, and a heart beside each
-  await expect(bubbles.nth(0).locator("[data-bubble-time]")).toHaveText("Edited 2:32 PM");
+  await expect(bubbles.nth(0).locator("[data-bubble-time]")).toHaveText("Edited 24 May 2023, 2:32:00 PM");
   await expect(page.locator("[data-viber-heart]")).toHaveCount(5);
   // My reply quotes Alice, by name, in a darker blue panel, with the reply arrow
   const reply = bubbles.nth(3);
@@ -104,7 +104,7 @@ test("shows a Viber chat like Viber for desktop, with a picture chosen for the c
   // The call: a grey pill with white text that can be read
   const call = page.locator("[data-viber-call]");
   await expect(call).toContainText("Call with Alice Example");
-  await expect(call.locator("[data-call-time]")).toHaveText("8:37 PM");
+  await expect(call.locator("[data-call-time]")).toHaveText("24 May 2023, 8:37:00 PM");
   await expect(call).toHaveCSS("background-color", "rgb(117, 116, 119)");
   await page.screenshot({ path: testInfo.outputPath("viber-initials.png") });
 
