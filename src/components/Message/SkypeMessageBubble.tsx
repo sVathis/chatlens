@@ -2,7 +2,6 @@ import { Box, Paper, Stack, Text } from "@mantine/core";
 import { IconMoodSmile } from "@tabler/icons-react";
 import { skypeLook as look } from "../../look";
 import { MESSAGE_TEXT_STYLE } from "../../constants/messageBubble";
-import { formatMessageTime } from "../../utils/dateFormat";
 import { highlightSearchMatch } from "../../utils/messageSearch";
 import { AttachmentContent } from "./AttachmentContent";
 import { CopyMessageLinkButton } from "./CopyMessageLinkButton";
@@ -16,11 +15,10 @@ import {
   SKYPE_AVATAR_SIZE as AVATAR_SIZE,
   SKYPE_FONT,
   SKYPE_META_COLOR as META_COLOR,
+  formatSkypeFullTime,
   formatSkypeTime,
 } from "../../look/skype";
-
-const plainFullTime = (timestamp: string) =>
-  formatMessageTime(timestamp).replace(/<\/?sup>/g, "");
+import "../../styles/skypeLook.css";
 
 /** "Name, 12:48 PM" above other people's messages, "12:57 PM" above the owner's. */
 function MetaLine({
@@ -42,7 +40,7 @@ function MetaLine({
       mb={6}
       ta={isOwner ? "right" : "left"}
       data-skype-meta
-      title={plainFullTime(timestamp)}
+      title={formatSkypeFullTime(timestamp)}
       style={{ color: META_COLOR, whiteSpace: "nowrap" }}
     >
       {name ? `${name}, ${time}` : time}
@@ -89,6 +87,7 @@ export function SkypeMessageBubble(props: MessageBubbleProps) {
   // Shown once per run of messages, in the header; a later message that was edited
   // says so beside its bubble
   const editedAside = message.edited && !showSender;
+  const fullTime = formatSkypeFullTime(message.timestamp);
 
   const textStyle = { ...MESSAGE_TEXT_STYLE, fontSize: 15, lineHeight: "23px", wordSpacing: "normal" };
   const caption = message.caption ? (
@@ -171,6 +170,21 @@ export function SkypeMessageBubble(props: MessageBubbleProps) {
           Edited
         </Text>
       )}
+      {!showSender && (
+        // Later messages of a run have no header, so their time shows beside them on
+        // hover or focus, like Skype's (screen readers always read it)
+        <Text
+          component="time"
+          dateTime={message.timestamp}
+          fz={11}
+          className="chatlens-skype-hover-time"
+          data-skype-time
+          title={fullTime}
+          style={{ color: META_COLOR, flexShrink: 0, marginTop: 4, whiteSpace: "nowrap" }}
+        >
+          {formatSkypeTime(message.timestamp)}
+        </Text>
+      )}
     </>
   );
 
@@ -184,7 +198,10 @@ export function SkypeMessageBubble(props: MessageBubbleProps) {
         maxWidth: "100%",
       }}
     >
-      <Box style={{ minWidth: 0, flex: "0 1 auto" }}>{bubble}</Box>
+      {/* The full date and time of every message, on hover */}
+      <Box style={{ minWidth: 0, flex: "0 1 auto" }} title={fullTime} data-skype-full-time>
+        {bubble}
+      </Box>
       {aside}
     </Box>
   );
@@ -197,6 +214,7 @@ export function SkypeMessageBubble(props: MessageBubbleProps) {
       pl={16}
       pr={16}
       data-skype-row
+      className="chatlens-skype-row"
       style={{ fontFamily: SKYPE_FONT }}
     >
       <Box

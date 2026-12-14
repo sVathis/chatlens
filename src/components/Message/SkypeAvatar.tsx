@@ -19,6 +19,7 @@ interface SkypeAvatarProps {
  */
 export function SkypeAvatar({ id, name, size, editable = false }: SkypeAvatarProps) {
   const url = useAvatarUrl(id);
+  const unsaved = useAvatarStore((state) => state.unsaved[id] === true);
   const label = name ?? undefined;
 
   const avatar = (
@@ -30,6 +31,7 @@ export function SkypeAvatar({ id, name, size, editable = false }: SkypeAvatarPro
       alt={label}
       data-skype-avatar
       data-has-picture={url ? true : undefined}
+      data-picture-unsaved={unsaved || undefined}
       styles={{
         root: { background: url ? undefined : avatarColor(id), flexShrink: 0 },
         placeholder: { fontSize: Math.round(size * 0.38), fontWeight: 600 },
@@ -44,10 +46,21 @@ export function SkypeAvatar({ id, name, size, editable = false }: SkypeAvatarPro
   const choose = async () => {
     const file = await pickImage();
     if (!file) return;
-    const stored = await useAvatarStore.getState().setPicture(id, file);
-    if (!stored) {
+    const result = await useAvatarStore.getState().setPicture(id, file);
+    if (result === "invalid") {
       window.alert(
         `Choose an image file of ${Math.round(MAX_AVATAR_BYTES / (1024 * 1024))} MB or less.`,
+      );
+    } else if (result === "session-only") {
+      window.alert(
+        "This browser couldn't save the picture, so it is shown only until this page closes.",
+      );
+    }
+  };
+  const remove = async () => {
+    if (!(await useAvatarStore.getState().removePicture(id))) {
+      window.alert(
+        "This browser's storage couldn't delete the picture, so it is still kept. Try again.",
       );
     }
   };
@@ -64,6 +77,7 @@ export function SkypeAvatar({ id, name, size, editable = false }: SkypeAvatarPro
         </UnstyledButton>
       </Menu.Target>
       <Menu.Dropdown>
+        {unsaved && <Menu.Label>Not saved: shown until this page closes</Menu.Label>}
         <Menu.Item
           leftSection={<IconPhoto size={14} />}
           onClick={() => void choose()}
@@ -74,7 +88,7 @@ export function SkypeAvatar({ id, name, size, editable = false }: SkypeAvatarPro
           <Menu.Item
             color="red"
             leftSection={<IconTrash size={14} />}
-            onClick={() => void useAvatarStore.getState().removePicture(id)}
+            onClick={() => void remove()}
           >
             Remove picture
           </Menu.Item>

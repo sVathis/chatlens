@@ -120,12 +120,14 @@ describe("the Skype look", () => {
     const bubble = await renderBubble({});
     // Choosing through the avatar's menu is covered in e2e/skypeLook.spec.ts
     const picture = new File(["synthetic"], "face.png", { type: "image/png" });
-    expect(await useAvatarStore.getState().setPicture(OTHER_ID, picture)).toBe(true);
+    // jsdom has no IndexedDB, so the picture is only shown, and marked as not saved
+    expect(await useAvatarStore.getState().setPicture(OTHER_ID, picture)).toBe("session-only");
 
     await waitFor(
       () => bubble.querySelector("[data-skype-avatar][data-has-picture]") !== null,
       "the picture",
     );
+    expect(bubble.querySelector("[data-skype-avatar][data-picture-unsaved]")).not.toBeNull();
     expect(useAvatarStore.getState().urls[OTHER_ID]).toMatch(/^blob:synthetic\//);
 
     // The chat with that person shows the same picture in the list
@@ -150,8 +152,53 @@ describe("the Skype look", () => {
     const stored = await useAvatarStore
       .getState()
       .setPicture(OTHER_ID, new File(["x"], "notes.txt", { type: "text/plain" }));
-    expect(stored).toBe(false);
+    expect(stored).toBe("invalid");
     expect(useAvatarStore.getState().urls[OTHER_ID]).toBeUndefined();
+  });
+
+  it("keeps the time of every message of a run, with the full date to the second", async () => {
+    const at = new Date(2023, 4, 24, 13, 14, 37).toISOString();
+    const later = await renderBubble({ timestamp: at }, false);
+    const time = later.querySelector("[data-skype-time]")!;
+    expect(time.textContent).toBe("1:14 PM");
+    expect(time.getAttribute("datetime")).toBe(at);
+    const full = later.querySelector("[data-skype-full-time]")!.getAttribute("title")!;
+    expect(full).toMatch(/24 May 2023/);
+    expect(full).toMatch(/1:14:37/);
+    unmountApp();
+
+    // The first of a run has its time in the header, and the full date too
+    const first = await renderBubble({ timestamp: at });
+    expect(first.querySelector("[data-skype-time]")).toBeNull();
+    expect(first.querySelector("[data-skype-meta]")!.getAttribute("title")).toMatch(/1:14:37/);
+    expect(first.querySelector("[data-skype-full-time]")!.getAttribute("title")).toMatch(/1:14:37/);
+  });
+
+  it("with the roles swapped, shows the sender's own picture under the name shown", async () => {
+    // Swapped, the owner's messages appear on the other side, under the user's name
+    renderInApp(
+      <div data-bubble>
+        <MessageBubble
+          message={message({ from: OWNER_ID, isOwner: false, displayName: "Synthetic Owner" })}
+          showSender
+          showTimestamp
+          isRoleSwapped
+          userDisplayName="Shown Name"
+        />
+      </div>,
+    );
+    await waitFor(() => document.querySelector("[data-skype-row]") !== null, "the bubble");
+    expect(document.querySelector("[data-skype-meta]")!.textContent).toBe("Shown Name, 12:48 PM");
+    expect(document.querySelector("[data-skype-avatar]")!.textContent).toBe("SN");
+
+    // A picture is kept by sender ID, so it follows the person whichever side they are on
+    await useAvatarStore
+      .getState()
+      .setPicture(OWNER_ID, new File(["synthetic"], "owner.png", { type: "image/png" }));
+    await waitFor(
+      () => document.querySelector("[data-skype-avatar][data-has-picture]") !== null,
+      "the owner's picture",
+    );
   });
 
   it("writes the day across the conversation, as Skype does", async () => {

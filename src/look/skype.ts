@@ -19,6 +19,23 @@ export function formatSkypeTime(timestamp: string): string {
   return Number.isNaN(date.getTime()) ? "" : TIME.format(date);
 }
 
+const FULL = new Intl.DateTimeFormat("en-GB", {
+  weekday: "long",
+  day: "numeric",
+  month: "long",
+  year: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+  second: "2-digit",
+  hour12: true,
+});
+
+/** A message's full date and time, to the second, for its tooltip. */
+export function formatSkypeFullTime(timestamp: string): string {
+  const date = new Date(timestamp);
+  return Number.isNaN(date.getTime()) ? "" : FULL.format(date);
+}
+
 /** A day as Skype writes it above its messages: "Wednesday, 24 May, 2023". */
 export function formatSkypeDay(timestamp: string): string | null {
   const date = new Date(timestamp);

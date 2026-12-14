@@ -1,4 +1,6 @@
 import { expect, test } from "@playwright/test";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { crc32, deflateSync } from "node:zlib";
 import { CHATLENS_E2E_BASE_URL } from "../playwright.config";
 import { uploadInput } from "./helpers";
@@ -132,4 +134,65 @@ test("shows a Skype chat like Skype, with a picture chosen for the contact", asy
   await uploadInput(page).setInputFiles(upload);
   await expect(rows).toHaveCount(4);
   await page.screenshot({ path: testInfo.outputPath("skype-dark.png") });
+});
+
+test("keeps every message's time and readable media text in the Skype look", async ({ page }, testInfo) => {
+  // The owner sends two files after the grouped run: one the export holds, one it doesn't
+  const data = JSON.parse(exportJson);
+  const file = (id: string, mediaId: string, name: string) => ({
+    ...message(id, OWNER, "Synthetic Owner", at(13, 20), ""),
+    messagetype: "RichText/UriObject",
+    content: `<URIObject type="File.1" uri="https://api.asm.skype.com/v1/objects/${mediaId}"><OriginalName v="${name}"></OriginalName></URIObject>`,
+  });
+  data.conversations[0].MessageList.unshift(
+    file("6", "0-weu-d1-syntheticmissing", "synthetic-missing.pdf"),
+    file("5", "0-weu-d1-syntheticnotes", "synthetic-notes.pdf"),
+  );
+  const folder = testInfo.outputPath("export");
+  await mkdir(join(folder, "media"), { recursive: true });
+  await writeFile(join(folder, "messages.json"), JSON.stringify(data));
+  const metadata = (filename: string) =>
+    JSON.stringify({ expiry_date: "2099-01-01T00:00:00Z", filename, contents: {} });
+  await writeFile(join(folder, "media", "0-weu-d1-syntheticnotes.json"), metadata("synthetic-notes.pdf"));
+  await writeFile(join(folder, "media", "0-weu-d1-syntheticnotes.1.pdf"), "%PDF-1.4\n%%EOF\n");
+
+  await page.goto(CHATLENS_E2E_BASE_URL);
+  await page.locator('input[type="file"][webkitdirectory]').setInputFiles(folder);
+  await expect(page.locator("[data-skype-row]")).toHaveCount(6);
+
+  // Their text is dark on the light cyan bubble, not white
+  const link = page.locator("[data-skype-media] a[download]");
+  await expect(link).toHaveText(/synthetic-notes\.pdf/);
+  await expect(link).toHaveCSS("color", "rgb(27, 27, 27)");
+  const missing = page.locator("[data-media-missing]");
+  await expect(missing).toBeVisible();
+  await expect(missing).toHaveCSS("color", "rgb(27, 27, 27)");
+
+  // The second message of a run has no header: its time shows beside it on hover,
+  // and every bubble has its full date and time, to the second, on hover
+  const second = page.locator("[data-skype-row]").nth(3);
+  const time = second.locator("[data-skype-time]");
+  await expect(time).toHaveText("1:12 PM");
+  await expect(time).toHaveCSS("opacity", "0");
+  await second.hover();
+  await expect(time).toHaveCSS("opacity", "1");
+  await expect(second.locator("[data-skype-full-time]")).toHaveAttribute(
+    "title",
+    /^Wednesday,? 24 May 2023,? (at )?1:12:00\s?pm$/i,
+  );
+
+  // A file that claims to be an image but isn't one is refused
+  const dialog = page.waitForEvent("dialog");
+  await page.getByRole("button", { name: "Picture of Synthetic Other" }).first().click();
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("menuitem", { name: "Choose picture…" }).click();
+  await (await chooser).setFiles({
+    name: "broken.png",
+    mimeType: "image/png",
+    buffer: Buffer.from("not really a picture"),
+  });
+  const shown = await dialog;
+  expect(shown.message()).toContain("Choose an image file");
+  await shown.dismiss();
+  await expect(page.locator("[data-skype-avatar][data-has-picture]")).toHaveCount(0);
 });

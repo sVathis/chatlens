@@ -21,6 +21,8 @@ export interface Look {
   /** Behind a photo, video or file the owner / someone else sent (a Mantine colour or CSS). */
   mediaOwn: string;
   mediaOther: string;
+  /** Text and spinners on `mediaOwn`: a file link, a missing file, loading. */
+  mediaOwnText: string;
   /** The bar at the left of a quote. */
   quoteBar: string;
   /** The selected row in the conversation list. */
@@ -48,6 +50,7 @@ export const defaultLook: Look = {
   otherText: "light-dark(var(--mantine-color-gray-9), var(--mantine-color-gray-0))",
   mediaOwn: "#0078d4",
   mediaOther: "dark.5",
+  mediaOwnText: "white",
   quoteBar: "currentColor",
   selectedRow: "light-dark(var(--mantine-color-blue-0), var(--mantine-color-dark-6))",
   bubbleRadius: 8,
@@ -83,6 +86,7 @@ export const viberLook: Look = {
   otherText: "light-dark(#1f1a45, #f1effb)",
   mediaOwn: viberBubble,
   mediaOther: "light-dark(#ffffff, #2e2d3a)",
+  mediaOwnText: "white",
   quoteBar: "#7360f2",
   selectedRow: "light-dark(#ece8ff, #2e2d3a)",
   bubbleRadius: 18,
@@ -125,6 +129,8 @@ export const skypeLook: Look = {
   otherText: "light-dark(#1b1b1b, #f1f1f1)",
   mediaOwn: skypeOwnBubble,
   mediaOther: skypeOtherBubble,
+  // The owner's bubble is light cyan in the light scheme, where white wouldn't show
+  mediaOwnText: "light-dark(#1b1b1b, #f1f1f1)",
   quoteBar: "#00a3e6",
   selectedRow: "light-dark(#e3f6fd, #2d2d2d)",
   bubbleRadius: 12,

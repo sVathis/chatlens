@@ -1,0 +1,11 @@
+/* The time beside a Skype message that has no header shows on hover or keyboard focus.
+   It stays in the page (only transparent), so screen readers read it. */
+.chatlens-skype-hover-time {
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.chatlens-skype-row:hover .chatlens-skype-hover-time,
+.chatlens-skype-row:focus-within .chatlens-skype-hover-time {
+  opacity: 1;
+}

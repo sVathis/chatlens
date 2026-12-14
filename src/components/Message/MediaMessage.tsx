@@ -179,7 +179,7 @@ export function MediaMessage({ mediaId, messageId, isOwner, sticker = false }: M
         style={paperBaseStyle}
       >
         <Center p="xl">
-          <Loader size="sm" color={isOwner ? "white" : look.id === "viber" ? look.accent : "blue"} />
+          <Loader size="sm" color={isOwner ? look.mediaOwnText : look.id === "default" ? "blue" : look.accent} />
         </Center>
       </Paper>
     );
@@ -194,7 +194,7 @@ export function MediaMessage({ mediaId, messageId, isOwner, sticker = false }: M
         bg={bubbleBg}
         style={paperBaseStyle}
       >
-        <Text size="sm" c={isOwner ? "white" : "dimmed"}>
+        <Text size="sm" c={isOwner ? look.mediaOwnText : "dimmed"} data-media-missing>
           📎 {metadata?.filename || "Media file not available"}
         </Text>
       </Paper>
@@ -355,7 +355,7 @@ export function MediaMessage({ mediaId, messageId, isOwner, sticker = false }: M
         href={mediaUrl}
         download={metadata?.filename}
         style={{
-          color: isOwner ? "white" : "var(--mantine-color-blue-4)",
+          color: isOwner ? look.mediaOwnText : "var(--mantine-color-blue-4)",
           textDecoration: "none",
         }}
       >
