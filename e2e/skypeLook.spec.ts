@@ -342,3 +342,74 @@ test("a long message uses the width of a wide window", async ({ page }) => {
   expect(widths.own).toBeGreaterThan(0.6);
   expect(widths.own).toBeLessThanOrEqual(0.75);
 });
+
+for (const width of [320, 375, 768]) {
+  test(`dates and times stay whole and clear of the bubbles in a ${width}px window`, async ({ page }, testInfo) => {
+    const seconds = Math.floor(new Date(at(12, 57)).getTime() / 1000);
+    const data = JSON.parse(exportJson);
+    data.conversations[0].MessageList.unshift(
+      // A call, then a reply and a second message from the owner (so one has no header)
+      {
+        ...message("7", OWNER, "Synthetic Owner", at(13, 40), ""),
+        messagetype: "Event/Call",
+        content: `<partlist type="ended" alt=""><part identity="${OTHER}"><name>Synthetic Other</name><duration>868</duration></part><part identity="${OWNER}"><name>Synthetic Owner</name><duration>868</duration></part></partlist>`,
+      },
+      message("6", OWNER, "Synthetic Owner", at(13, 20), "A second synthetic message of mine, long enough to need more than one line in a narrow window."),
+      message(
+        "5",
+        OWNER,
+        "Synthetic Owner",
+        at(13, 20),
+        `<quote author="live:x" authorname="Synthetic Owner" timestamp="${seconds}" conversation="${OTHER}" messageid="2" cuid="1">` +
+          `<legacyquote>[${seconds}] Synthetic Owner: </legacyquote>Yes, I was told too. Thanks for letting me know.<legacyquote>\n\n&lt;&lt;&lt; </legacyquote></quote>A synthetic reply to it.`,
+      ),
+    );
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(CHATLENS_E2E_BASE_URL);
+    await uploadInput(page).setInputFiles({ ...upload, buffer: Buffer.from(JSON.stringify(data)) });
+    await expect(page.locator("[data-skype-row]")).toHaveCount(6);
+    // The call has its date and time, to the second, like the messages
+    await expect(page.locator("[data-event-time]")).toHaveText("24 May 2023, 1:40:00 PM");
+
+    // Measured in one go, so that the list can't scroll between two measurements
+    const rows = await page.locator("[data-skype-row]").evaluateAll((elements) =>
+      elements.map((row) => {
+        const box = (selector: string) => {
+          const rect = row.querySelector(selector)?.getBoundingClientRect();
+          return rect ? { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom } : null;
+        };
+        const rowBox = row.getBoundingClientRect();
+        return {
+          row: { left: rowBox.left, right: rowBox.right },
+          bubble: box("[data-skype-bubble]"),
+          time: box("[data-skype-time]"),
+          meta: box("[data-skype-meta]"),
+          copy: box(".chatlens-copy-link"),
+          smiley: box("[data-skype-smiley]"),
+          words: (row.querySelector("[data-skype-bubble]")?.textContent ?? "").length,
+        };
+      }),
+    );
+    type Rect = { left: number; right: number; top: number; bottom: number };
+    const apart = (a: Rect, b: Rect) =>
+      a.right <= b.left + 0.5 || b.right <= a.left + 0.5 || a.bottom <= b.top + 0.5 || b.bottom <= a.top + 0.5;
+    expect(rows.some((row) => row.time)).toBe(true);
+    for (const row of rows) {
+      const parts = [row.bubble, row.time, row.meta, row.copy, row.smiley].filter((part): part is Rect => !!part);
+      // Nothing runs out of the row, so nothing is clipped
+      for (const part of parts) {
+        expect(part.left).toBeGreaterThanOrEqual(row.row.left - 0.5);
+        expect(part.right).toBeLessThanOrEqual(row.row.right + 0.5);
+      }
+      // Nothing lies over anything else
+      for (const [i, a] of parts.entries()) for (const b of parts.slice(i + 1)) expect(apart(a, b)).toBe(true);
+      // A long message keeps a bubble wide enough to read, whatever is beside it
+      if (row.bubble && row.words > 60) {
+        expect(row.bubble.right - row.bubble.left).toBeGreaterThan(Math.min(360, (row.row.right - row.row.left) * 0.6));
+      }
+    }
+    // The pane doesn't scroll sideways
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.screenshot({ path: testInfo.outputPath(`skype-${width}.png`) });
+  });
+}

@@ -134,6 +134,21 @@ export function ContactLine({ card }: { card: NonNullable<ProcessedMessage["cont
 }
 
 /** The time under a message, with a note when the message was edited. */
+/**
+ * A date and time such as "24 May 2023, 12:48:05 PM" that, where it has to wrap, breaks
+ * between the date and the time and nowhere else.
+ */
+export function DateTimeText({ text }: { text: string }) {
+  const cut = text.lastIndexOf(", ");
+  if (cut < 0) return <span className="date-time-part">{text}</span>;
+  return (
+    <>
+      <span className="date-time-part">{text.slice(0, cut + 1)}</span>{" "}
+      <span className="date-time-part">{text.slice(cut + 2)}</span>
+    </>
+  );
+}
+
 export function TimeLine({
   timestampHtml,
   edited,

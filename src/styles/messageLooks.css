@@ -1,0 +1,62 @@
+/*
+ * Layout of the Skype and Viber looks that depends on how wide the message pane is.
+ * Each message row is a container, so this follows the pane and not the window: the
+ * pane is narrow on a phone, and also on a desktop with the conversation list open.
+ */
+
+.skype-row,
+.viber-row {
+  container-type: inline-size;
+}
+
+.skype-stack,
+.viber-stack {
+  min-width: 0;
+  /* A share of the pane, with no fixed limit: on a wide window a long message takes
+     fewer lines, so more of it fits in one screenshot */
+  max-width: 75%;
+}
+
+.skype-stack[data-side="other"] {
+  max-width: 80%;
+}
+
+.skype-bubble-row {
+  display: flex;
+  gap: 8px;
+  row-gap: 2px;
+  align-items: flex-start;
+  max-width: 100%;
+}
+
+/* The smiley, the date and time and the link button beside a bubble */
+.skype-bubble-aside {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  row-gap: 2px;
+  align-items: flex-start;
+  min-width: 0;
+  max-width: 100%;
+  flex-shrink: 0;
+}
+
+/* The two halves of "24 May 2023, 12:48:05 PM": a line may break between them only */
+.date-time-part {
+  white-space: nowrap;
+}
+
+@container (max-width: 700px) {
+  /* No room to give away: a bubble may use the whole row */
+  .skype-stack,
+  .skype-stack[data-side="other"],
+  .viber-stack {
+    max-width: 100%;
+  }
+
+  /* The date and time beside a Skype bubble go under it when they don't fit beside it,
+     so the bubble keeps its width */
+  .skype-bubble-row {
+    flex-wrap: wrap;
+  }
+}

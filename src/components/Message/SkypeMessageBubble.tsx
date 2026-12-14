@@ -7,7 +7,7 @@ import { AttachmentContent } from "./AttachmentContent";
 import { CopyMessageLinkButton } from "./CopyMessageLinkButton";
 import { MediaMessage } from "./MediaMessage";
 import { DefaultMessageBubble, type MessageBubbleProps } from "./MessageBubble";
-import { ContactLine, ForwardedNote, LinkCard, LocationLine } from "./MessageParts";
+import { ContactLine, DateTimeText, ForwardedNote, LinkCard, LocationLine } from "./MessageParts";
 import { SkypeQuote } from "./SkypeQuote";
 import { ReactionChips } from "./ReactionChips";
 import { ContactAvatar } from "./ContactAvatar";
@@ -42,9 +42,11 @@ function MetaLine({
       ta={isOwner ? "right" : "left"}
       data-skype-meta
       title={formatSkypeFullTime(timestamp)}
-      style={{ color: META_COLOR, whiteSpace: "nowrap" }}
+      // Wraps on a narrow pane, instead of running out of it
+      style={{ color: META_COLOR, maxWidth: "100%", overflowWrap: "anywhere" }}
     >
-      {name ? `${name}, ${time}` : time}
+      {name && `${name}, `}
+      <DateTimeText text={time} />
       {edited && <span data-edited>{" · Edited"}</span>}
     </Text>
   );
@@ -54,7 +56,8 @@ function MetaLine({
  * A message the way Skype for desktop shows it: the sender's picture, name and time
  * above the first of a run of messages, flat rounded bubbles (grey for others, light
  * cyan for the owner on the right) and the reaction smiley beside others' messages.
- * Calls, system messages and notices keep the default look.
+ * Calls, system messages and notices keep the default look, with their date and time
+ * under them.
  */
 export function SkypeMessageBubble(props: MessageBubbleProps) {
   const {
@@ -72,7 +75,13 @@ export function SkypeMessageBubble(props: MessageBubbleProps) {
   if (message.type === "system" || message.type === "call" || message.type === "notice") {
     return (
       <Box style={{ fontFamily: SKYPE_FONT }}>
-        <DefaultMessageBubble {...props} />
+        <DefaultMessageBubble
+          {...props}
+          eventTime={{
+            text: formatSkypeDateTime(message.timestamp),
+            full: formatSkypeFullTime(message.timestamp),
+          }}
+        />
       </Box>
     );
   }
@@ -201,31 +210,26 @@ export function SkypeMessageBubble(props: MessageBubbleProps) {
           fz={11}
           data-skype-time
           title={fullTime}
-          style={{ color: META_COLOR, flexShrink: 0, marginTop: 4, whiteSpace: "nowrap" }}
+          style={{ color: META_COLOR, marginTop: 4 }}
         >
-          {formatSkypeDateTime(message.timestamp)}
+          <DateTimeText text={formatSkypeDateTime(message.timestamp)} />
         </Text>
       )}
     </>
   );
 
   const bubbleRow = (
-    <Box
-      style={{
-        display: "flex",
-        gap: 8,
-        alignItems: "flex-start",
-        flexDirection: isOwner ? "row-reverse" : "row",
-        maxWidth: "100%",
-      }}
-    >
+    <Box className="skype-bubble-row" style={{ flexDirection: isOwner ? "row-reverse" : "row" }}>
       {/* The full date and time of every message, on hover */}
       <Box style={{ minWidth: 0, flex: "0 1 auto" }} title={fullTime} data-skype-full-time>
         {bubble}
       </Box>
-      {aside}
-      {/* Its own place after the smiley and the time, so they never overlap */}
-      {copyLink}
+      {/* Kept together, so that on a narrow pane they go under the bubble as one line */}
+      <Box className="skype-bubble-aside" style={{ flexDirection: isOwner ? "row-reverse" : "row" }}>
+        {aside}
+        {/* Its own place after the smiley and the time, so they never overlap */}
+        {copyLink}
+      </Box>
     </Box>
   );
 
@@ -237,6 +241,7 @@ export function SkypeMessageBubble(props: MessageBubbleProps) {
       pl={16}
       pr={16}
       data-skype-row
+      className="skype-row"
       style={{ fontFamily: SKYPE_FONT }}
     >
       <Box
@@ -257,9 +262,9 @@ export function SkypeMessageBubble(props: MessageBubbleProps) {
         <Stack
           gap={0}
           align={isOwner ? "flex-end" : "flex-start"}
-          // A share of the pane, with no fixed limit: on a wide window a long message
-          // takes fewer lines, so more of it fits in one screenshot
-          style={{ minWidth: 0, maxWidth: isOwner ? "75%" : "80%" }}
+          // Its width is in messageLooks.css: a share of a wide pane, all of a narrow one
+          className="skype-stack"
+          data-side={isOwner ? "own" : "other"}
         >
           {showSender && (
             <MetaLine

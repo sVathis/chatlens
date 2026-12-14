@@ -3,7 +3,7 @@ import { ConversationList } from "../components/Conversation/ConversationList";
 import { MessageBubble } from "../components/Message/MessageBubble";
 import { getLook, skypeLook } from "../look";
 import { useAvatarStore } from "../look/avatarStore";
-import { formatSkypeDateTime, formatSkypeDay } from "../look/skype";
+import { formatSkypeDateTime, formatSkypeDay, formatSkypeFullTime } from "../look/skype";
 import { useMessageStore } from "../store/messageStore";
 import type { ProcessedMessage } from "../types/messages";
 import { installLayout } from "./fixtures/layout";
@@ -210,4 +210,32 @@ describe("the Skype look", () => {
       expect(row.textContent).toMatch(/^[A-Z][a-z]+day, \d{1,2} [A-Z][a-z]+, \d{4}$/);
     }
   });
+
+  // Calls, system messages and notices have no bubble: their date and time are under them
+  it.each(["call", "system", "notice"] as const)(
+    "shows the date and time of a %s, to the second, whether or not it ends a run",
+    async (type) => {
+      for (const showTimestamp of [true, false]) {
+        renderInApp(
+          <div data-bubble>
+            <MessageBubble
+              message={message({ type, content: "Synthetic event", originalMessageType: "Event" })}
+              showSender
+              showTimestamp={showTimestamp}
+            />
+          </div>,
+        );
+        await waitFor(() => document.querySelector("[data-bubble] [data-event-time]") !== null, "the time");
+        const times = document.querySelectorAll<HTMLElement>("[data-bubble] time");
+        // Once, not beside the default look's own time
+        expect(times).toHaveLength(1);
+        expect(times[0].textContent).toBe("24 May 2023, 12:48:00 PM");
+        expect(times[0].getAttribute("datetime")).toBe(AT);
+        expect(times[0].title).toBe(formatSkypeFullTime(AT));
+        expect(times[0].title).toMatch(/12:48:00/);
+        expect(document.querySelector("[data-bubble] sup")).toBeNull();
+        unmountApp();
+      }
+    },
+  );
 });
