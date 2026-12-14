@@ -137,16 +137,19 @@ test("shows a Skype chat like Skype, with a picture chosen for the contact", asy
 });
 
 test("keeps every message's time and readable media text in the Skype look", async ({ page }, testInfo) => {
-  // The owner sends two files after the grouped run: one the export holds, one it doesn't
+  // After the grouped run, the owner and then the other person each send two files: one
+  // the export holds, one it doesn't
   const data = JSON.parse(exportJson);
-  const file = (id: string, mediaId: string, name: string) => ({
-    ...message(id, OWNER, "Synthetic Owner", at(13, 20), ""),
+  const file = (id: string, owner: boolean, mediaId: string, name: string, minute: number) => ({
+    ...message(id, owner ? OWNER : OTHER, owner ? "Synthetic Owner" : "Synthetic Other", at(13, minute), ""),
     messagetype: "RichText/UriObject",
     content: `<URIObject type="File.1" uri="https://api.asm.skype.com/v1/objects/${mediaId}"><OriginalName v="${name}"></OriginalName></URIObject>`,
   });
   data.conversations[0].MessageList.unshift(
-    file("6", "0-weu-d1-syntheticmissing", "synthetic-missing.pdf"),
-    file("5", "0-weu-d1-syntheticnotes", "synthetic-notes.pdf"),
+    file("8", false, "0-weu-d1-syntheticmissing", "synthetic-missing.pdf", 30),
+    file("7", false, "0-weu-d1-syntheticnotes", "synthetic-notes.pdf", 30),
+    file("6", true, "0-weu-d1-syntheticmissing", "synthetic-missing.pdf", 20),
+    file("5", true, "0-weu-d1-syntheticnotes", "synthetic-notes.pdf", 20),
   );
   const folder = testInfo.outputPath("export");
   await mkdir(join(folder, "media"), { recursive: true });
@@ -158,15 +161,26 @@ test("keeps every message's time and readable media text in the Skype look", asy
 
   await page.goto(CHATLENS_E2E_BASE_URL);
   await uploadFolder(page, folder);
-  await expect(page.locator("[data-skype-row]")).toHaveCount(6);
+  await expect(page.locator("[data-skype-row]")).toHaveCount(8);
 
-  // Their text is dark on the light cyan bubble, not white
-  const link = page.locator("[data-skype-media] a[download]");
-  await expect(link).toHaveText(/synthetic-notes\.pdf/);
-  await expect(link).toHaveCSS("color", "rgb(27, 27, 27)");
-  const missing = page.locator("[data-media-missing]");
-  await expect(missing).toBeVisible();
-  await expect(missing).toHaveCSS("color", "rgb(27, 27, 27)");
+  // File links and missing-file notes are readable on both bubbles, in both schemes:
+  // dark on the owner's light cyan (not white), and dark grey and dark blue on the other
+  // person's grey (not Mantine's dimmed grey and light blue, under 3:1 there)
+  const fileColours = async (scheme: "light" | "dark") => {
+    const colours =
+      scheme === "light"
+        ? { own: "rgb(27, 27, 27)", otherText: "rgb(77, 80, 84)", otherLink: "rgb(0, 103, 163)" }
+        : { own: "rgb(241, 241, 241)", otherText: "rgb(194, 197, 202)", otherLink: "rgb(92, 200, 247)" };
+    const link = (id: string) => page.locator(`[data-message-id="${id}"] a[download]`);
+    const missing = (id: string) => page.locator(`[data-message-id="${id}"] [data-media-missing]`);
+    await expect(link("5")).toHaveText(/synthetic-notes\.pdf/);
+    await expect(link("5")).toHaveCSS("color", colours.own);
+    await expect(missing("6")).toHaveCSS("color", colours.own);
+    await expect(link("7")).toHaveText(/synthetic-notes\.pdf/);
+    await expect(link("7")).toHaveCSS("color", colours.otherLink);
+    await expect(missing("8")).toHaveCSS("color", colours.otherText);
+  };
+  await fileColours("light");
 
   // The second message of a run has no header: its time shows beside it on hover,
   // and every bubble has its full date and time, to the second, on hover
@@ -195,4 +209,9 @@ test("keeps every message's time and readable media text in the Skype look", asy
   expect(shown.message()).toContain("Choose an image file");
   await shown.dismiss();
   await expect(page.locator("[data-skype-avatar][data-has-picture]")).toHaveCount(0);
+
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.reload();
+  await uploadFolder(page, folder);
+  await fileColours("dark");
 });

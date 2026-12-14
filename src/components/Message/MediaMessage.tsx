@@ -194,7 +194,7 @@ export function MediaMessage({ mediaId, messageId, isOwner, sticker = false }: M
         bg={bubbleBg}
         style={paperBaseStyle}
       >
-        <Text size="sm" c={isOwner ? look.mediaOwnText : "dimmed"} data-media-missing>
+        <Text size="sm" c={isOwner ? look.mediaOwnText : look.mediaOtherText} data-media-missing>
           📎 {metadata?.filename || "Media file not available"}
         </Text>
       </Paper>
@@ -355,7 +355,7 @@ export function MediaMessage({ mediaId, messageId, isOwner, sticker = false }: M
         href={mediaUrl}
         download={metadata?.filename}
         style={{
-          color: isOwner ? look.mediaOwnText : "var(--mantine-color-blue-4)",
+          color: isOwner ? look.mediaOwnText : look.mediaOtherLink,
           textDecoration: "none",
         }}
       >
