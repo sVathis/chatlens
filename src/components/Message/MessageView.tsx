@@ -259,6 +259,35 @@ export function MessageView() {
     [conversationId],
   );
 
+  /**
+   * A search covers the whole conversation, not only the messages loaded so far (the
+   * newest ones, and more as the user scrolls up): searching loads the rest first.
+   */
+  const isSearching = searchQuery.trim() !== "";
+  const totalMessages = conversation?.messages.length ?? 0;
+  useEffect(() => {
+    if (isSearching && totalMessages > 0) {
+      setLoadedMessageCount((prev) => Math.max(prev, totalMessages));
+    }
+  }, [isSearching, totalMessages, setLoadedMessageCount]);
+  // Until all of it is processed, "nothing found" would only mean "not found yet"
+  const isSearchPending =
+    isSearching && (!isProcessedForView || processedRawCount < totalMessages);
+
+  /**
+   * From a search result to the message where it is in the conversation: the same
+   * navigation a link to the message uses, which clears the search, scrolls to the
+   * message among its neighbours and highlights it.
+   */
+  const handleGoToOriginal = useCallback(
+    (messageId: string) => {
+      if (!conversationId) return;
+      setIsSearchOpen(false);
+      useMessageStore.getState().requestNavigation({ conversationId, messageId });
+    },
+    [conversationId],
+  );
+
   const matchingIndices = useMemo(() => {
     if (!searchQuery.trim()) return [];
     return findMatchingMessageIndices(processedMessages, searchQuery);
@@ -536,11 +565,13 @@ export function MessageView() {
           userDisplayName={userDisplayName}
           scrollContainerRef={scrollContainerRef}
           searchQuery={searchQuery}
+          isSearchPending={isSearchPending}
           highlightedMessageIndex={highlightedMessageIndex}
           scrollRequest={scrollRequest}
           onScrollRequestComplete={completeNavigation}
           deepLinkHighlight={deepLinkHighlight}
           onCopyMessageLink={handleCopyMessageLink}
+          onGoToOriginal={handleGoToOriginal}
         />
       </Box>
     </Stack>

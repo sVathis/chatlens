@@ -109,6 +109,7 @@ export function MessageHeader({
                 color="gray"
                 onClick={onLoadAll}
                 size="lg"
+                aria-label="Load all messages"
                 loading={isLoadingAll}
                 disabled={isLoadingAll}
               >
