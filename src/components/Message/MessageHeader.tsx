@@ -119,6 +119,7 @@ export function MessageHeader({
           {onSearchToggle && (
             <Tooltip label="Search messages" position="bottom">
               <ActionIcon
+                aria-label="Search messages"
                 variant={isSearchOpen ? "filled" : "subtle"}
                 color={isSearchOpen ? "blue" : "gray"}
                 onClick={onSearchToggle}

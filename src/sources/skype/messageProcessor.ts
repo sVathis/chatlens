@@ -5,6 +5,8 @@ import { extractMediaId } from "./mediaUtils";
 import { parseSkypeEmoji } from "./skypeEmoji";
 import { cleanDisplayName } from "./displayName";
 import { debugLog } from "../../utils/debug";
+import { extractQuote, type SkypeQuote } from "./quote";
+import { skypeConversationKind } from "./kind";
 import {
   CONTENT_PATTERNS,
   PURIFY_CONFIG,
@@ -20,6 +22,8 @@ interface MessageProcessorContext {
   swapRoles: boolean;
   mediaFiles?: Map<string, File>;
   skipIds: Set<string>;
+  /** Every message of the conversation by ID, so a quote only points at one that is there. */
+  messagesById: Map<string, Message>;
 }
 
 function createBaseMessage(
@@ -41,6 +45,91 @@ function createBaseMessage(
     isOwner,
     originalMessageType: message.messagetype,
   };
+}
+
+/** A Skype ID without its type prefix ("8:live:x" and "live:x" are the same account). */
+const bareId = (id: string) => id.replace(/^\d+:/, "");
+/** How far a quote's time may be from the quoted message's own and still be that message. */
+const QUOTE_TIME_TOLERANCE_MS = 5 * 60 * 1000;
+
+/**
+ * The ID of the message a quote quotes, when it is safely a message of this conversation:
+ * a message with that ID is here, the quote doesn't name another conversation, and the
+ * quote's time is that message's. An ID alone isn't enough, since a quote can be of a
+ * message elsewhere whose ID happens to be used here too; a quote that gives neither a
+ * conversation nor a time can't be checked, and points nowhere.
+ */
+function quotedMessageId(
+  quote: SkypeQuote,
+  message: Message,
+  context: MessageProcessorContext,
+): string | undefined {
+  const target = quote.messageId ? context.messagesById.get(quote.messageId) : undefined;
+  if (!target || (!quote.conversationId && !quote.timestamp)) return undefined;
+
+  if (quote.conversationId) {
+    // In a chat between two people each side names the conversation after the other
+    // person, so a quote written by either of them names this conversation or its owner.
+    // A group has one ID for everyone: there the owner's ID is some other conversation
+    const named = bareId(quote.conversationId);
+    const here = [message.conversationid];
+    if (skypeConversationKind(message.conversationid) === "direct") here.push(context.userId);
+    if (!here.map(bareId).includes(named)) return undefined;
+  }
+  if (quote.timestamp) {
+    const apart = Math.abs(
+      new Date(quote.timestamp).getTime() - new Date(target.originalarrivaltime).getTime(),
+    );
+    if (!(apart <= QUOTE_TIME_TOLERANCE_MS)) return undefined;
+  }
+  return target.id;
+}
+
+/** The quote as the viewer keeps it on a message. */
+function shownQuote(
+  quote: SkypeQuote,
+  message: Message,
+  context: MessageProcessorContext,
+): NonNullable<ProcessedMessage["quote"]> {
+  const shown: NonNullable<ProcessedMessage["quote"]> = { text: quote.text };
+  const author = cleanDisplayName(quote.author ?? null);
+  if (author) shown.author = author;
+  if (quote.timestamp) shown.timestamp = quote.timestamp;
+  const messageId = quotedMessageId(quote, message, context);
+  if (messageId) shown.messageId = messageId;
+  return shown;
+}
+
+/**
+ * Builds a message from its own content: the message it replies to (Skype's <quote> at
+ * the start) is taken out first and kept as the quote, so that what the message is and
+ * which photo or file it carries are decided by its own content, never by what it quotes.
+ */
+function withQuote(
+  message: Message,
+  context: MessageProcessorContext,
+  build: (own: Message) => ProcessedMessage,
+): ProcessedMessage {
+  const { quote, rest } = extractQuote(message.content);
+  const processed = build(rest === message.content ? message : { ...message, content: rest });
+  if (quote) processed.quote = shownQuote(quote, message, context);
+  return processed;
+}
+
+/** A text message from its content (Skype markup). */
+function createTextMessage(message: Message, context: MessageProcessorContext): ProcessedMessage {
+  return withQuote(message, context, (own) =>
+    createBaseMessage(own, context, parseMessageContent(own.content), "text"),
+  );
+}
+
+/** A RichText message: text, or a Teams media message (img/video tags with media URLs). */
+function createRichTextMessage(message: Message, context: MessageProcessorContext): ProcessedMessage {
+  return withQuote(message, context, (own) =>
+    extractMediaId(own.content)
+      ? handleMediaMessage(own, context)
+      : createBaseMessage(own, context, parseMessageContent(own.content), "text"),
+  );
 }
 
 /**
@@ -82,12 +171,7 @@ function handleTranslation(
   // Owner's messages: show original (next RichText), skip Translation metadata
   if (isFromUserId && nextMessage?.messagetype === "RichText") {
     skipIds.add(nextMessage.id);
-    const processed = createBaseMessage(
-      { ...nextMessage, from: message.from },
-      context,
-      parseMessageContent(nextMessage.content),
-      "text",
-    );
+    const processed = createTextMessage({ ...nextMessage, from: message.from }, context);
     // Keep the Translation message traceable: links to it resolve to this bubble
     processed.mergedIds = [message.id];
     return processed;
@@ -97,12 +181,7 @@ function handleTranslation(
   const translatedText = parseTranslationContent(message.content);
   const content = translatedText || message.content;
 
-  const processed = createBaseMessage(
-    message,
-    context,
-    parseMessageContent(content),
-    "text",
-  );
+  const processed = createTextMessage({ ...message, content }, context);
 
   // Skip the following RichText message (contains original in sender's language),
   // but keep it traceable: links to it resolve to this bubble
@@ -238,32 +317,17 @@ function processMessage(
     messagetype === "RichText/UriObject" ||
     messagetype === "RichText/Media_Video"
   ) {
-    return handleMediaMessage(message, context);
+    return withQuote(message, context, (own) => handleMediaMessage(own, context));
   }
 
   if (messagetype === "RichText/Media_GenericFile") {
-    return createBaseMessage(
-      message,
-      context,
-      parseGenericFile(message.content),
-      "text",
+    return withQuote(message, context, (own) =>
+      createBaseMessage(own, context, parseGenericFile(own.content), "text"),
     );
   }
 
   if (messagetype === "RichText" || messagetype === "RichText/Html") {
-    // Check if this is a Teams media message (has img/video tags with media URLs)
-    const mediaId = extractMediaId(message.content);
-    
-    if (mediaId) {
-      return handleMediaMessage(message, context);
-    }
-    
-    return createBaseMessage(
-      message,
-      context,
-      parseMessageContent(message.content),
-      "text",
-    );
+    return createRichTextMessage(message, context);
   }
 
   if (messagetype.startsWith("ThreadActivity")) {
@@ -356,6 +420,7 @@ export function processMessages(
     swapRoles,
     mediaFiles,
     skipIds: new Set<string>(),
+    messagesById: new Map(messages.map((message) => [message.id, message])),
   };
 
   const endIndex = maxMessages
@@ -698,7 +763,8 @@ function stripHtml(html: string): string {
 }
 
 function getPreviewText(text: string): string {
-  return stripHtml(text).substring(0, PREVIEW_MAX_LENGTH);
+  // A reply is previewed by what it says, not by what it quotes
+  return stripHtml(extractQuote(text).rest).substring(0, PREVIEW_MAX_LENGTH);
 }
 
 /**
@@ -741,16 +807,18 @@ export function getMessagePreview(
   }
 
   if (messagetype === "RichText/Media_GenericFile") {
-    return parseGenericFile(content);
+    // The file this message carries, not one it quotes
+    return parseGenericFile(extractQuote(content).rest);
   }
 
   if (
     messagetype === "RichText/UriObject" ||
     messagetype === "RichText/Media_Video"
   ) {
+    const own = extractQuote(content).rest;
     // Check if content has OriginalName tag (media file info available)
-    if (content.includes("<OriginalName")) {
-      return parseMediaFileInfo(content);
+    if (own.includes("<OriginalName")) {
+      return parseMediaFileInfo(own);
     }
     // Fallback to preview text for other URIObject formats
     return getPreviewText(content);
@@ -778,6 +846,7 @@ export function getMessagePreview(
         userId,
         swapRoles: false,
         skipIds: new Set(),
+        messagesById: new Map(),
       };
       return parseCallEvent(message, previewContext);
     } catch (error) {

@@ -18,7 +18,8 @@ function stripHtmlForSearch(html: string): string {
 
 /**
  * Checks if a message matches the search query.
- * Searches in content and display name.
+ * Searches in content, display name and the text of the message it quotes (which is on
+ * screen in the reply, and may be the only copy when the quoted message isn't exported).
  */
 function messageMatchesSearch(
   message: ProcessedMessage,
@@ -29,9 +30,12 @@ function messageMatchesSearch(
   const searchQuery = query.toLowerCase().trim();
   const contentText = stripHtmlForSearch(message.content).toLowerCase();
   const displayNameText = (message.displayName || "").toLowerCase();
+  const quoteText = (message.quote?.text || "").toLowerCase();
 
   return (
-    contentText.includes(searchQuery) || displayNameText.includes(searchQuery)
+    contentText.includes(searchQuery) ||
+    displayNameText.includes(searchQuery) ||
+    quoteText.includes(searchQuery)
   );
 }
 
@@ -108,6 +112,35 @@ export function highlightSearchMatch(html: string, query: string): string {
   }
 
   return parts.join("");
+}
+
+/** Whether plain text contains the search query (never, for an empty query). */
+export function textMatchesSearch(text: string | undefined, query: string | undefined): boolean {
+  const searchQuery = query?.trim().toLowerCase();
+  return !!searchQuery && !!text && text.toLowerCase().includes(searchQuery);
+}
+
+/**
+ * Plain text cut into the parts that match the search query and the parts between them,
+ * for highlighting text that is rendered as text (such as a quote), never as HTML.
+ */
+export function splitSearchMatches(
+  text: string,
+  query: string,
+): { text: string; match: boolean }[] {
+  const searchQuery = query.trim();
+  if (!searchQuery || !text) return [{ text, match: false }];
+
+  const escapedQuery = searchQuery.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const parts: { text: string; match: boolean }[] = [];
+  let from = 0;
+  for (const found of text.matchAll(new RegExp(escapedQuery, "gi"))) {
+    if (found.index > from) parts.push({ text: text.slice(from, found.index), match: false });
+    parts.push({ text: found[0], match: true });
+    from = found.index + found[0].length;
+  }
+  if (from < text.length) parts.push({ text: text.slice(from), match: false });
+  return parts;
 }
 
 /**

@@ -1,7 +1,9 @@
 import { Box, Text } from "@mantine/core";
 import type { ProcessedMessage } from "../../types/messages";
 import { useLook } from "../../look";
-import { useMessageStore } from "../../store/messageStore";
+import { HighlightedText } from "./HighlightedText";
+import { textMatchesSearch } from "../../utils/messageSearch";
+import { useQuoteJump } from "../../hooks/useQuoteJump";
 
 /** The "Forwarded" note above a message that was forwarded from elsewhere. */
 export function ForwardedNote() {
@@ -22,6 +24,7 @@ export function QuoteBlock({
   background = "rgba(127, 127, 127, 0.18)",
   padding = { x: 8, y: 4, radius: 4 },
   fontSize,
+  searchQuery,
 }: {
   quote: NonNullable<ProcessedMessage["quote"]>;
   /** Behind the quote; the default suits any bubble. */
@@ -29,21 +32,16 @@ export function QuoteBlock({
   padding?: { x: number; y: number; radius: number };
   /** In pixels, for the author and the text; the default is small. */
   fontSize?: number;
+  /** Marks the parts of the quoted text that match the search. */
+  searchQuery?: string;
 }) {
   const authorSize = fontSize ? { fz: fontSize } : { size: "sm" };
   const textSize = fontSize
     ? { fz: fontSize, lh: `${Math.round(fontSize * 1.4)}px` }
     : { size: quote.author ? "sm" : "xs" };
   const look = useLook();
-  const conversationId = useMessageStore((state) => state.selectedConversationId);
-  const targetId = quote.messageId;
-  const jump =
-    targetId && conversationId
-      ? () =>
-          useMessageStore
-            .getState()
-            .requestNavigation({ conversationId, messageId: targetId })
-      : undefined;
+  const jumpProps = useQuoteJump(quote.messageId);
+  const jump = jumpProps.onClick;
 
   return (
     <Box
@@ -52,20 +50,7 @@ export function QuoteBlock({
       mb={6}
       px={padding.x}
       py={padding.y}
-      role={jump ? "button" : undefined}
-      tabIndex={jump ? 0 : undefined}
-      aria-label={jump ? "Go to the quoted message" : undefined}
-      onClick={jump}
-      onKeyDown={
-        jump
-          ? (event) => {
-              if (event.key === "Enter" || event.key === " ") {
-                event.preventDefault();
-                jump();
-              }
-            }
-          : undefined
-      }
+      {...jumpProps}
       style={{
         borderLeft: `3px solid ${look.quoteBar}`,
         borderRadius: padding.radius,
@@ -78,8 +63,13 @@ export function QuoteBlock({
           {quote.author}
         </Text>
       )}
-      <Text {...textSize} lineClamp={3} style={{ whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
-        {quote.text}
+      <Text
+        {...textSize}
+        // Shown whole while a search matches in it, so the match isn't cut off
+        lineClamp={textMatchesSearch(quote.text, searchQuery) ? undefined : 3}
+        style={{ whiteSpace: "pre-wrap", wordBreak: "break-word" }}
+      >
+        <HighlightedText text={quote.text} query={searchQuery} />
       </Text>
     </Box>
   );

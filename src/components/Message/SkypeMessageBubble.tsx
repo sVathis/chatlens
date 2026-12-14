@@ -7,7 +7,8 @@ import { AttachmentContent } from "./AttachmentContent";
 import { CopyMessageLinkButton } from "./CopyMessageLinkButton";
 import { MediaMessage } from "./MediaMessage";
 import { DefaultMessageBubble, type MessageBubbleProps } from "./MessageBubble";
-import { ContactLine, ForwardedNote, LinkCard, LocationLine, QuoteBlock } from "./MessageParts";
+import { ContactLine, ForwardedNote, LinkCard, LocationLine } from "./MessageParts";
+import { SkypeQuote } from "./SkypeQuote";
 import { ReactionChips } from "./ReactionChips";
 import { ContactAvatar } from "./ContactAvatar";
 import { usePersonAvatarKey } from "../../look/avatarKeys";
@@ -106,6 +107,24 @@ export function SkypeMessageBubble(props: MessageBubbleProps) {
     bubble = (
       <Box pos="relative" maw="100%" data-skype-media>
         {message.forwarded && <ForwardedNote />}
+        {message.quote && (
+          // A photo or file sent as a reply: what it replies to, in a bubble of its own
+          <Paper
+            px={13}
+            py={10}
+            mb={4}
+            data-skype-bubble
+            bg={isOwner ? look.ownBubble : look.otherBubble}
+            style={{ width: "fit-content", maxWidth: "100%", color: textColor, borderRadius: look.bubbleRadius }}
+          >
+            <SkypeQuote
+              quote={message.quote}
+              replyTimestamp={message.timestamp}
+              searchQuery={searchQuery}
+              standalone
+            />
+          </Paper>
+        )}
         <MediaMessage mediaId={message.mediaUrl} messageId={message.id} isOwner={isOwner} />
         {caption}
       </Box>
@@ -144,7 +163,13 @@ export function SkypeMessageBubble(props: MessageBubbleProps) {
         }}
       >
         {message.forwarded && <ForwardedNote />}
-        {message.quote && <QuoteBlock quote={message.quote} />}
+        {message.quote && (
+          <SkypeQuote
+            quote={message.quote}
+            replyTimestamp={message.timestamp}
+            searchQuery={searchQuery}
+          />
+        )}
         {body}
         {message.link && <LinkCard link={message.link} />}
         {message.location && <LocationLine location={message.location} />}

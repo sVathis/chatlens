@@ -26,7 +26,13 @@ export interface ProcessedMessage {
    * The message this one replies to. `messageId` is set when it is in the conversation,
    * and `author` (plain text) when the source knows who wrote it.
    */
-  quote?: { text: string; messageId?: string; author?: string };
+  quote?: {
+    text: string;
+    messageId?: string;
+    author?: string;
+    /** ISO time of the quoted message, when the source gives it. */
+    timestamp?: string;
+  };
   /** A voice message or a file, whose content is the file under `key` in the export. */
   attachment?: { kind: "audio" | "file"; key?: string; name?: string; durationMs?: number };
   /** A link with a preview. Only http and https URLs are kept. */

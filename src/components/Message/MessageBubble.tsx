@@ -266,7 +266,7 @@ export function DefaultMessageBubble({
           }}
         >
           {message.forwarded && <ForwardedNote />}
-          {message.quote && <QuoteBlock quote={message.quote} />}
+          {message.quote && <QuoteBlock quote={message.quote} searchQuery={searchQuery} />}
           {bodyText}
           {message.link && <LinkCard link={message.link} />}
           {message.location && <LocationLine location={message.location} />}

@@ -221,3 +221,93 @@ test("keeps every message's time and readable media text in the Skype look", asy
   await uploadFolder(page, folder);
   await fileColours("dark");
 });
+
+test("shows a Skype reply with its quote on top, and jumps to the quoted message", async ({ page }, testInfo) => {
+  const seconds = (h: number, m: number) => Math.floor(new Date(at(h, m)).getTime() / 1000);
+  // A reply as Skype writes it: the quote (with the parts for old clients), then the text
+  const reply = (quotedId: string, who: string, h: number, m: number, quoted: string, text: string) =>
+    `<quote author="live:x" authorname="${who}" timestamp="${seconds(h, m)}" conversation="${OTHER}" messageid="${quotedId}" cuid="1">` +
+    `<legacyquote>[${seconds(h, m)}] ${who}: </legacyquote>${quoted}<legacyquote>\n\n&lt;&lt;&lt; </legacyquote></quote>${text}`;
+  const filler = Array.from({ length: 40 }, (_, i) =>
+    message(`f${i}`, i % 2 ? OWNER : OTHER, i % 2 ? "Synthetic Owner" : "Synthetic Other", at(9, i), `Synthetic filler ${i}`),
+  ).reverse();
+  const data = JSON.parse(exportJson);
+  data.conversations[0].MessageList = [
+    message("r2", OTHER, "Synthetic Other", at(19, 11), reply("q2", "Synthetic Owner", 18, 37, "(a short synthetic aside)", "A synthetic answer to the aside, long enough to wrap onto a second line of the bubble.")),
+    message("r1", OWNER, "Synthetic Owner", at(18, 51), reply("q1", "Synthetic Owner", 8, 0, "A synthetic earlier message of mine, quoted here in italics, long enough to wrap onto a second line.", "The synthetic reply under the quote, which also runs over more than one line so the rule above it has something to sit on.")),
+    message("q2", OWNER, "Synthetic Owner", at(18, 37), "(a short synthetic aside)"),
+    ...filler,
+    message("q1", OWNER, "Synthetic Owner", at(8, 0), "A synthetic earlier message of mine, quoted here in italics, long enough to wrap onto a second line."),
+  ];
+  await page.setViewportSize({ width: 1000, height: 760 });
+  await page.goto(CHATLENS_E2E_BASE_URL);
+  await uploadInput(page).setInputFiles({ ...upload, buffer: Buffer.from(JSON.stringify(data)) });
+
+  const mine = page.locator('[data-message-id="r1"]');
+  const quote = mine.locator("[data-skype-quote]");
+  await expect(quote.locator("[data-quote-text]")).toHaveText(/^A synthetic earlier message of mine/);
+  await expect(quote.locator("[data-quote-text]")).toHaveCSS("font-style", "italic");
+  // The same day as the reply: the time alone
+  await expect(quote.locator("[data-quote-meta]")).toHaveText("Synthetic Owner, 8:00 AM");
+  // Only the reply is the message's text: none of the parts for old clients
+  await expect(mine.locator("[data-skype-bubble]")).not.toContainText("<<<");
+  await expect(mine.locator("[data-skype-bubble]")).not.toContainText(`[${seconds(8, 0)}]`);
+  // The quote is above the reply, with a rule under it
+  const quoteBox = (await quote.boundingBox())!;
+  const bubbleBox = (await mine.locator("[data-skype-bubble]").boundingBox())!;
+  expect(quoteBox.y + quoteBox.height).toBeLessThan(bubbleBox.y + bubbleBox.height - 20);
+  await expect(quote).toHaveCSS("border-bottom-style", "solid");
+  await expect(page.locator('[data-message-id="r2"] [data-quote-meta]')).toHaveText(
+    "Synthetic Owner, 6:37 PM",
+  );
+  await page.screenshot({ path: testInfo.outputPath("skype-quotes.png") });
+
+  // The quoted message is far up the chat: clicking the quote brings it into view
+  await expect(page.locator('[data-message-id="q1"]')).toHaveCount(0);
+  await quote.click();
+  await expect(page.locator('[data-message-id="q1"]')).toBeInViewport();
+});
+
+test("parsing a quote loads nothing it names, and a search match deep in a quote is visible", async ({ page }) => {
+  const seconds = Math.floor(new Date(at(12, 0)).getTime() / 1000);
+  const probe = `${CHATLENS_E2E_BASE_URL}quote-probe`;
+  // Markup in a quote that would fetch something if it were ever put in the page
+  const hostile =
+    `<img src="${probe}-img.png"><video src="${probe}-video.mp4"></video>` +
+    `<link rel="stylesheet" href="${probe}-style.css"><iframe src="${probe}-frame.html"></iframe>`;
+  const lines = Array.from({ length: 12 }, (_, i) => `Synthetic line ${i + 1}`).join("\n");
+  const data = JSON.parse(exportJson);
+  data.conversations[0].MessageList = [
+    message(
+      "r1",
+      OTHER,
+      "Synthetic Other",
+      at(12, 5),
+      `<quote authorname="Synthetic Owner" timestamp="${seconds}" messageid="none">` +
+        `<legacyquote>[${seconds}] Synthetic Owner: </legacyquote>${hostile}${lines}\nthe needle` +
+        `<legacyquote>\n\n&lt;&lt;&lt; </legacyquote></quote>The synthetic answer`,
+    ),
+  ];
+  const probed: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().includes("quote-probe")) probed.push(request.url());
+  });
+
+  await page.goto(CHATLENS_E2E_BASE_URL);
+  await uploadInput(page).setInputFiles({ ...upload, buffer: Buffer.from(JSON.stringify(data)) });
+  const quote = page.locator('[data-message-id="r1"] [data-quote-text]');
+  await expect(quote).toContainText("Synthetic line 1");
+  // None of the quote's markup became elements
+  await expect(page.locator('[data-message-id="r1"]').locator("img, video, iframe, link")).toHaveCount(0);
+
+  // The match is on the 13th line of a quote that is cut to 6: searching shows it
+  const cutHeight = (await quote.boundingBox())!.height;
+  await page.getByRole("button", { name: "Search messages" }).click();
+  await page.getByPlaceholder(/search/i).last().fill("needle");
+  const mark = page.locator('[data-message-id="r1"] [data-quote-text] mark');
+  await expect(mark).toHaveText("needle");
+  await expect(mark).toBeInViewport();
+  expect((await quote.boundingBox())!.height).toBeGreaterThan(cutHeight);
+
+  expect(probed).toEqual([]);
+});
