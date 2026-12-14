@@ -17,7 +17,23 @@ export function ForwardedNote() {
  * (React escapes it), cut to a few lines. When the quoted message is in the conversation,
  * clicking the quote (or pressing Enter on it) scrolls to that message.
  */
-export function QuoteBlock({ quote }: { quote: NonNullable<ProcessedMessage["quote"]> }) {
+export function QuoteBlock({
+  quote,
+  background = "rgba(127, 127, 127, 0.18)",
+  padding = { x: 8, y: 4, radius: 4 },
+  fontSize,
+}: {
+  quote: NonNullable<ProcessedMessage["quote"]>;
+  /** Behind the quote; the default suits any bubble. */
+  background?: string;
+  padding?: { x: number; y: number; radius: number };
+  /** In pixels, for the author and the text; the default is small. */
+  fontSize?: number;
+}) {
+  const authorSize = fontSize ? { fz: fontSize } : { size: "sm" };
+  const textSize = fontSize
+    ? { fz: fontSize, lh: `${Math.round(fontSize * 1.4)}px` }
+    : { size: quote.author ? "sm" : "xs" };
   const look = useLook();
   const conversationId = useMessageStore((state) => state.selectedConversationId);
   const targetId = quote.messageId;
@@ -34,8 +50,8 @@ export function QuoteBlock({ quote }: { quote: NonNullable<ProcessedMessage["quo
       data-quote
       data-quote-id={quote.messageId}
       mb={6}
-      px={8}
-      py={4}
+      px={padding.x}
+      py={padding.y}
       role={jump ? "button" : undefined}
       tabIndex={jump ? 0 : undefined}
       aria-label={jump ? "Go to the quoted message" : undefined}
@@ -52,12 +68,17 @@ export function QuoteBlock({ quote }: { quote: NonNullable<ProcessedMessage["quo
       }
       style={{
         borderLeft: `3px solid ${look.quoteBar}`,
-        borderRadius: 4,
-        background: "rgba(127, 127, 127, 0.18)",
+        borderRadius: padding.radius,
+        background,
         cursor: jump ? "pointer" : undefined,
       }}
     >
-      <Text size="xs" lineClamp={3} style={{ whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
+      {quote.author && (
+        <Text {...authorSize} fw={600} lineClamp={1} data-quote-author>
+          {quote.author}
+        </Text>
+      )}
+      <Text {...textSize} lineClamp={3} style={{ whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
         {quote.text}
       </Text>
     </Box>

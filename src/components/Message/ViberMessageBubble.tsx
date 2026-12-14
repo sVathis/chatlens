@@ -1,10 +1,21 @@
-import { Avatar, Box, Group, Paper, Stack, Text } from "@mantine/core";
-import { avatarColor, initials } from "../../look/avatar";
+import { Box, Paper, Stack, Text } from "@mantine/core";
+import { IconArrowBackUp, IconHeart, IconPhone } from "@tabler/icons-react";
+import { avatarColor } from "../../look/avatar";
 import { viberLook as look } from "../../look";
+import {
+  VIBER_CALL_ICON,
+  VIBER_CALL_PILL,
+  VIBER_FONT,
+  VIBER_META_COLOR,
+  VIBER_QUOTE_OTHER,
+  VIBER_QUOTE_OWN,
+  formatViberFullTime,
+  formatViberTime,
+} from "../../look/viber";
 import { MESSAGE_TEXT_STYLE } from "../../constants/messageBubble";
-import { formatClockTime, formatMessageTime } from "../../utils/dateFormat";
 import { highlightSearchMatch } from "../../utils/messageSearch";
 import { AttachmentContent } from "./AttachmentContent";
+import { ContactAvatar } from "./ContactAvatar";
 import { CopyMessageLinkButton } from "./CopyMessageLinkButton";
 import { MediaMessage } from "./MediaMessage";
 import type { MessageBubbleProps } from "./MessageBubble";
@@ -13,44 +24,85 @@ import { ReactionChips } from "./ReactionChips";
 import type { Reaction } from "../../model/chat";
 
 const AVATAR_SIZE = 32;
+const TEXT_STYLE = { ...MESSAGE_TEXT_STYLE, fontSize: 16, lineHeight: "24px", wordSpacing: "normal" };
 
-/** Time (and "edited") at the bottom right of a bubble, like Viber's. */
-function BubbleTime({ timestamp, edited }: { timestamp: string; edited?: boolean }) {
+/**
+ * The time at the bottom right of a bubble, like Viber's: "Edited 2:32 PM", with a reply
+ * arrow on a message that replies to another. The full date is on hover.
+ */
+function BubbleTime({
+  timestamp,
+  edited,
+  reply,
+}: {
+  timestamp: string;
+  edited?: boolean;
+  reply?: boolean;
+}) {
   return (
     <Text
-      size="xs"
-      mt={2}
+      fz={13}
+      mt={4}
       ta="right"
-      opacity={0.65}
       data-bubble-time
-      // The full date is on hover: the date pills only show the day
-      title={formatMessageTime(timestamp).replace(/<\/?sup>/g, "")}
-      style={{ lineHeight: 1.2, whiteSpace: "nowrap" }}
+      title={formatViberFullTime(timestamp)}
+      style={{ lineHeight: "18px", whiteSpace: "nowrap", color: VIBER_META_COLOR }}
     >
-      {edited && <span data-edited>edited · </span>}
-      {formatClockTime(timestamp)}
+      {edited && <span data-edited>Edited </span>}
+      {formatViberTime(timestamp)}
+      {reply && (
+        <IconArrowBackUp
+          size={15}
+          stroke={1.6}
+          aria-label="Reply"
+          data-reply-mark
+          style={{ verticalAlign: "-3px", marginLeft: 6 }}
+        />
+      )}
     </Text>
   );
 }
 
-/** A date, a system message or a call: a small pill in the middle of the conversation. */
+/**
+ * Viber's round heart button beside a bubble. ChatLens is a viewer, so it does nothing:
+ * it is there for the look, hidden from screen readers.
+ */
+function HeartButton() {
+  return (
+    <Box
+      aria-hidden
+      data-viber-heart
+      style={{
+        width: 32,
+        height: 32,
+        flexShrink: 0,
+        borderRadius: "50%",
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        background: "light-dark(#ffffff, #2a2a2e)",
+        border: "1px solid light-dark(#e4e4e4, #3a3a40)",
+        boxShadow: "0 1px 2px rgba(0, 0, 0, 0.08)",
+        color: "light-dark(#9a9a9a, #8a8a90)",
+      }}
+    >
+      <IconHeart size={18} stroke={1.5} />
+    </Box>
+  );
+}
+
+/** A system message, notice or date: a small grey pill in the middle of the chat. */
 function CenterPill({
-  children,
   copyLink,
-  timestamp,
   html,
-  prefix,
   reactions,
 }: {
-  children?: React.ReactNode;
   copyLink: React.ReactNode;
-  timestamp?: string;
-  html?: string;
-  prefix?: string;
+  html: string;
   reactions?: Reaction[];
 }) {
   return (
-    <Box ta="center" py={10} px={16}>
+    <Box ta="center" py={10} px={16} style={{ fontFamily: VIBER_FONT }}>
       <Box
         pos="relative"
         display="inline-block"
@@ -58,37 +110,89 @@ function CenterPill({
         py={5}
         maw="80%"
         data-center-pill
-        style={{
-          borderRadius: 999,
-          background: "light-dark(rgba(115, 96, 242, 0.1), rgba(255, 255, 255, 0.08))",
-        }}
+        style={{ borderRadius: 999, background: "light-dark(rgba(0, 0, 0, 0.06), rgba(255, 255, 255, 0.08))" }}
       >
-        {html !== undefined ? (
-          <Text
-            size="xs"
-            c="dimmed"
-            fw={500}
-            dangerouslySetInnerHTML={{ __html: `${prefix ?? ""}${html}` }}
-          />
-        ) : (
-          children
-        )}
+        <Text
+          size="xs"
+          fw={500}
+          style={{ color: VIBER_META_COLOR }}
+          dangerouslySetInnerHTML={{ __html: html }}
+        />
         {copyLink}
       </Box>
       {reactions && <ReactionChips reactions={reactions} />}
-      {timestamp && (
-        <Text size="xs" c="dimmed" mt={2} opacity={0.7}>
-          {formatClockTime(timestamp)}
-        </Text>
-      )}
     </Box>
   );
 }
 
 /**
- * A message the way Viber shows it: rounded bubbles (the owner's light purple on the
- * right), the time inside the bubble, and in group chats a coloured sender name and an
- * initials avatar beside the last message of each run.
+ * A call, as Viber shows one: a grey pill in the middle with the call on the first line,
+ * the time on the second, and a round phone icon at the right. The export records no
+ * call details (direction, length, video), so it says only who the call was with.
+ */
+function CallPill({
+  html,
+  timestamp,
+  copyLink,
+  reactions,
+}: {
+  html: string;
+  timestamp: string;
+  copyLink: React.ReactNode;
+  reactions?: Reaction[];
+}) {
+  return (
+    <Box ta="center" py={10} px={16} style={{ fontFamily: VIBER_FONT }}>
+      <Box
+        pos="relative"
+        display="inline-flex"
+        data-center-pill
+        data-viber-call
+        title={formatViberFullTime(timestamp)}
+        style={{
+          alignItems: "center",
+          gap: 16,
+          maxWidth: "80%",
+          padding: "10px 14px 10px 20px",
+          borderRadius: 14,
+          background: VIBER_CALL_PILL,
+          color: "#ffffff",
+          textAlign: "left",
+        }}
+      >
+        <Box style={{ minWidth: 0 }}>
+          <Text fz={16} lh="22px" c="#ffffff" dangerouslySetInnerHTML={{ __html: html }} />
+          <Text fz={13} lh="18px" c="#ffffff" data-call-time>
+            {formatViberTime(timestamp)}
+          </Text>
+        </Box>
+        <Box
+          aria-hidden
+          style={{
+            width: 34,
+            height: 34,
+            flexShrink: 0,
+            borderRadius: "50%",
+            background: VIBER_CALL_ICON,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+          }}
+        >
+          <IconPhone size={18} color="#ffffff" />
+        </Box>
+        {copyLink}
+      </Box>
+      {reactions && <ReactionChips reactions={reactions} />}
+    </Box>
+  );
+}
+
+/**
+ * A message the way Viber for desktop shows it: white bubbles for other people and light
+ * blue ones for the owner on the right, the time inside each bubble, Viber's round heart
+ * button beside it, quotes with their author, and in group chats a coloured sender name
+ * and the person's picture beside the last message of each run.
  */
 export function ViberMessageBubble({
   message,
@@ -113,17 +217,14 @@ export function ViberMessageBubble({
     ) : null;
 
   if (message.type === "system" || message.type === "notice") {
-    return (
-      <CenterPill html={highlighted} copyLink={copyLink("end")} reactions={message.reactions} />
-    );
+    return <CenterPill html={highlighted} copyLink={copyLink("end")} reactions={message.reactions} />;
   }
   if (message.type === "call") {
     return (
-      <CenterPill
+      <CallPill
         html={highlighted}
-        prefix={"\u{1F4DE} "}
+        timestamp={message.timestamp}
         reactions={message.reactions}
-        timestamp={showTimestamp ? message.timestamp : undefined}
         copyLink={copyLink("end")}
       />
     );
@@ -133,12 +234,20 @@ export function ViberMessageBubble({
   const showAvatarColumn = isGroup && !isOwner;
   const color = avatarColor(message.from);
   const sidePlacement = isOwner ? "start" : "end";
+  const quoteBackground = isOwner ? VIBER_QUOTE_OWN : VIBER_QUOTE_OTHER;
+  const quote = message.quote ? (
+    <QuoteBlock
+      quote={message.quote}
+      background={quoteBackground}
+      padding={{ x: 10, y: 6, radius: 8 }}
+      fontSize={16}
+    />
+  ) : null;
 
   const text = (
     <Text
-      size="sm"
       c={isOwner ? look.ownText : look.otherText}
-      style={MESSAGE_TEXT_STYLE}
+      style={TEXT_STYLE}
       dangerouslySetInnerHTML={{ __html: highlighted }}
     />
   );
@@ -154,24 +263,22 @@ export function ViberMessageBubble({
 
   const caption = message.caption ? (
     <Text
-      size="sm"
       mt={4}
       c={isOwner ? look.ownText : look.otherText}
-      style={MESSAGE_TEXT_STYLE}
+      style={TEXT_STYLE}
       dangerouslySetInnerHTML={{ __html: message.caption }}
     />
   ) : null;
+  const time = (
+    <BubbleTime timestamp={message.timestamp} edited={message.edited} reply={!!message.quote} />
+  );
 
   let content: React.ReactNode;
   if (message.type === "media" && message.mediaUrl) {
     content = (
       <Box pos="relative" maw="100%" data-viber-media>
         {message.forwarded && <ForwardedNote />}
-        {message.quote && (
-          <Box maw={400}>
-            <QuoteBlock quote={message.quote} />
-          </Box>
-        )}
+        {quote && <Box maw={400}>{quote}</Box>}
         <MediaMessage
           mediaId={message.mediaUrl}
           messageId={message.id}
@@ -180,102 +287,93 @@ export function ViberMessageBubble({
         />
         {copyLink(sidePlacement)}
         {caption}
-        <BubbleTimeForMedia show={showTimestamp} timestamp={message.timestamp} edited={message.edited} />
+        {time}
       </Box>
     );
   } else {
-    // Rounded all round; the corner at the sender's side of the last bubble of a run
-    // is square, like the tail of a speech bubble
-    const tail = showTimestamp ? 4 : look.bubbleRadius;
     content = (
       <Paper
-        px={12}
-        py={7}
+        px={14}
+        pt={10}
+        pb={8}
         data-viber-bubble
         bg={isOwner ? look.ownBubble : look.otherBubble}
         style={{
           maxWidth: "100%",
           width: "fit-content",
+          minWidth: 0,
           position: "relative",
           color: isOwner ? look.ownText : look.otherText,
           borderRadius: look.bubbleRadius,
-          ...(isOwner ? { borderBottomRightRadius: tail } : { borderBottomLeftRadius: tail }),
-          boxShadow: "0 1px 1px rgba(0, 0, 0, 0.12)",
+          border: isOwner ? "1px solid transparent" : "1px solid light-dark(#ebeaeb, #34343a)",
           ...(isHighlighted
             ? { outline: `2px solid ${look.accent}`, outlineOffset: "2px" }
             : {}),
         }}
       >
         {message.forwarded && <ForwardedNote />}
-        {message.quote && <QuoteBlock quote={message.quote} />}
+        {quote}
         {body}
         {message.link && <LinkCard link={message.link} />}
         {message.location && <LocationLine location={message.location} />}
         {message.contactCard && <ContactLine card={message.contactCard} />}
         {caption}
-        <BubbleTime timestamp={message.timestamp} edited={message.edited} />
+        {time}
         {copyLink(sidePlacement)}
       </Paper>
     );
   }
 
   return (
-    <Box w="100%" pt={showSender ? 10 : 2} pb={2} px={12}>
-      <Group
-        gap={8}
-        wrap="nowrap"
-        align="flex-end"
-        justify={isOwner ? "flex-end" : "flex-start"}
+    <Box
+      w="100%"
+      pt={showSender ? 10 : 2}
+      pb={2}
+      px={18}
+      data-viber-row
+      style={{ fontFamily: VIBER_FONT }}
+    >
+      <Box
+        style={{
+          display: "flex",
+          gap: 8,
+          alignItems: "flex-end",
+          justifyContent: isOwner ? "flex-end" : "flex-start",
+        }}
       >
         {showAvatarColumn &&
           (showTimestamp ? (
-            <Avatar
-              size={AVATAR_SIZE}
-              radius="xl"
-              color="white"
-              data-avatar
-              styles={{ root: { background: color, flexShrink: 0 } }}
-              aria-label={name ?? undefined}
-            >
-              {initials(name)}
-            </Avatar>
+            <ContactAvatar id={message.from} name={name} size={AVATAR_SIZE} editable />
           ) : (
             <Box w={AVATAR_SIZE} style={{ flexShrink: 0 }} aria-hidden />
           ))}
         <Stack
           gap={0}
           align={isOwner ? "flex-end" : "flex-start"}
-          style={{ minWidth: 0, maxWidth: "min(70%, 560px)" }}
+          style={{ minWidth: 0, maxWidth: "min(75%, 680px)" }}
         >
           {!isOwner && showSender && isGroup && name && (
             <Text size="xs" fw={600} mb={3} ml={4} data-sender-name style={{ color }}>
               {name}
             </Text>
           )}
-          {content}
+          <Box
+            style={{
+              display: "flex",
+              gap: 8,
+              alignItems: "center",
+              flexDirection: isOwner ? "row-reverse" : "row",
+              maxWidth: "100%",
+            }}
+          >
+            <Box style={{ minWidth: 0, flex: "0 1 auto" }}>{content}</Box>
+            {!isSticker && <HeartButton />}
+          </Box>
           {message.reactions && (
             <ReactionChips reactions={message.reactions} align={isOwner ? "end" : "start"} />
           )}
         </Stack>
-      </Group>
-    </Box>
-  );
-}
-
-/** The time under a photo, video or sticker, which have no bubble to hold it. */
-function BubbleTimeForMedia({
-  show,
-  timestamp,
-  edited,
-}: {
-  show: boolean;
-  timestamp: string;
-  edited?: boolean;
-}) {
-  if (!show) return null;
-  return (
-    <Box ta="right" c="dimmed">
-      <BubbleTime timestamp={timestamp} edited={edited} />
+      </Box>
     </Box>
   );
 }

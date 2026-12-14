@@ -1,4 +1,4 @@
-import { Avatar, Stack, UnstyledButton, Text, Group, Badge } from "@mantine/core";
+import { Stack, UnstyledButton, Text, Group, Badge } from "@mantine/core";
 import { memo, useMemo, useState } from "react";
 import { IconChevronDown, IconChevronRight } from "@tabler/icons-react";
 import {
@@ -9,8 +9,7 @@ import {
 import { useOpenConversation } from "../../hooks/useDeepLinkNavigation";
 import { useSource } from "../../hooks/useSource";
 import { useLook } from "../../look";
-import { avatarColor, initials } from "../../look/avatar";
-import { SkypeAvatar } from "../Message/SkypeAvatar";
+import { ContactAvatar } from "../Message/ContactAvatar";
 import { conversationLabel } from "../../utils/conversationLabel";
 import { formatRelativeTime } from "../../utils/dateFormat";
 import type { ChatConversation } from "../../model/chat";
@@ -64,20 +63,14 @@ const ConversationItem = memo(function ConversationItem({
 			}}
 		>
 			<Group gap="sm" wrap="nowrap" align="flex-start">
-			{look.id === "skype" && (
-				// A chat with one person has that person's ID, so it shows their picture
-				<SkypeAvatar id={conversation.id} name={displayName} size={36} />
-			)}
-			{look.groupAvatars && (
-				<Avatar
-					size={36}
-					radius="xl"
-					color="white"
-					data-conversation-avatar
-					styles={{ root: { background: avatarColor(conversation.id), flexShrink: 0 } }}
-				>
-					{initials(displayName)}
-				</Avatar>
+			{(look.id === "skype" || look.id === "viber") && (
+				// A chat with one person shows that person's picture: Skype names the chat by
+				// their ID, Viber gives it separately
+				<ContactAvatar
+					id={conversation.contactId ?? conversation.id}
+					name={displayName}
+					size={look.id === "viber" ? 44 : 36}
+				/>
 			)}
 			<Stack gap="xs" style={{ flex: 1, minWidth: 0 }}>
 				<Group justify="space-between" wrap="nowrap" gap="xs">

@@ -172,14 +172,14 @@ describe("a Viber group chat", () => {
     const run = ["206", "207", "209", "208"].map((id) => rowOf(id)!);
     const names = run.map((row) => row.querySelector("[data-sender-name]")?.textContent ?? null);
     expect(names).toEqual(["Bob Example", null, null, null]);
-    const avatars = run.map((row) => row.querySelector("[data-avatar]")?.textContent ?? null);
+    const avatars = run.map((row) => row.querySelector("[data-contact-avatar]")?.textContent ?? null);
     expect(avatars).toEqual([null, null, null, "BE"]);
 
     // The owner's own messages have neither
-    expect(rowOf("202")!.querySelector("[data-avatar], [data-sender-name]")).toBeNull();
+    expect(rowOf("202")!.querySelector("[data-contact-avatar], [data-sender-name]")).toBeNull();
     // Another person gets their own letters and colour
-    expect(rowOf("203")!.querySelector("[data-avatar]")?.textContent).toBe("AE");
-    const barColor = (id: string) => getComputedStyle(rowOf(id)!.querySelector("[data-avatar]")!).background;
+    expect(rowOf("203")!.querySelector("[data-contact-avatar]")?.textContent).toBe("AE");
+    const barColor = (id: string) => getComputedStyle(rowOf(id)!.querySelector("[data-contact-avatar]")!).background;
     expect(barColor("203")).not.toBe(barColor("208"));
   });
 
@@ -187,8 +187,9 @@ describe("a Viber group chat", () => {
     await openChat(GROUP, "210");
     const time = rowOf("207")!.querySelector("[data-bubble-time]")!;
     // 207 was edited: the note comes before the clock time
-    expect(time.textContent).toMatch(/^edited · \d\d:\d\d$/);
-    expect(rowOf("206")!.querySelector("[data-bubble-time]")?.textContent).toMatch(/^\d\d:\d\d$/);
+    // As Viber writes it: "Edited 2:32 PM"
+    expect(time.textContent).toMatch(/^Edited \d{1,2}:\d\d [AP]M$/);
+    expect(rowOf("206")!.querySelector("[data-bubble-time]")?.textContent).toMatch(/^\d{1,2}:\d\d [AP]M$/);
     // The date is a title on hover and a pill above the day
     expect(time.getAttribute("title")).toMatch(/\d{4}/);
     expect(document.querySelector("[data-date-row]")?.textContent).toMatch(/\d{4}/);
@@ -225,7 +226,7 @@ describe("a Viber direct chat", () => {
   it("has no avatars or sender names, since there is only one other person", async () => {
     renderBubbles(DIRECT, false);
     await waitFor(() => bubble("101") !== null, "the bubbles");
-    expect(bubble("101").querySelector("[data-avatar], [data-sender-name]")).toBeNull();
+    expect(bubble("101").querySelector("[data-contact-avatar], [data-sender-name]")).toBeNull();
     expect(bubble("101").textContent).not.toContain("Alice Example");
   });
 
@@ -329,7 +330,8 @@ describe("context that must survive on every kind of message", () => {
 
     // A reply: the quote is above the video, and points at the message it quotes
     const quote = bubble("105").querySelector<HTMLElement>("[data-quote]")!;
-    expect(quote.textContent).toBe("Hello there");
+    expect(quote.querySelector("[data-quote-author]")?.textContent).toBe("Alice Example");
+    expect(quote?.querySelector("[data-quote-author] + *")?.textContent).toBe("Hello there");
     expect(quote.getAttribute("data-quote-id")).toBe("101");
     expect(quote.getAttribute("role")).toBe("button");
     const video = bubble("105").querySelector("img, video")!;

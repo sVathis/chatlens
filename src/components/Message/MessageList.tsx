@@ -239,7 +239,7 @@ export function MessageList({
                       style={{
                         display: "inline-block",
                         borderRadius: 999,
-                        background: "light-dark(rgba(115, 96, 242, 0.1), rgba(255, 255, 255, 0.08))",
+                        background: "light-dark(rgba(0, 0, 0, 0.06), rgba(255, 255, 255, 0.08))",
                       }}
                     >
                       {item.content as string}

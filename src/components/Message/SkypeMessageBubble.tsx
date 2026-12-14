@@ -9,7 +9,7 @@ import { MediaMessage } from "./MediaMessage";
 import { DefaultMessageBubble, type MessageBubbleProps } from "./MessageBubble";
 import { ContactLine, ForwardedNote, LinkCard, LocationLine, QuoteBlock } from "./MessageParts";
 import { ReactionChips } from "./ReactionChips";
-import { SkypeAvatar } from "./SkypeAvatar";
+import { ContactAvatar } from "./ContactAvatar";
 import {
   SKYPE_AVATAR_GAP as AVATAR_GAP,
   SKYPE_AVATAR_SIZE as AVATAR_SIZE,
@@ -228,7 +228,7 @@ export function SkypeMessageBubble(props: MessageBubbleProps) {
         {!isOwner && (
           <Box w={AVATAR_SIZE} style={{ flexShrink: 0 }}>
             {showSender && (
-              <SkypeAvatar id={message.from} name={name} size={AVATAR_SIZE} editable />
+              <ContactAvatar id={message.from} name={name} size={AVATAR_SIZE} editable />
             )}
           </Box>
         )}

@@ -161,7 +161,12 @@ describe("the Viber export in the shared model", () => {
     const chat = load();
     const messages = chatOf(chat, GROUP).messages as ViberMsg[];
     const byId = (id: string) => messages.find((m) => m.id === id)!;
-    expect(byId("202").replyTo).toEqual({ text: "Who is in?", messageId: "201" });
+    expect(byId("202").replyTo).toEqual({
+      text: "Who is in?",
+      messageId: "201",
+      // Known because the quoted message is in the chat
+      author: "Bob Example",
+    });
     expect(byId("203").replyTo).toEqual({ text: "Earlier message not exported", messageId: undefined });
 
     const data = exportOf();
@@ -329,7 +334,11 @@ describe("showing Viber messages", () => {
   });
 
   it("shows a reply as a quote, pointing at the message when it is in the chat", () => {
-    expect(shown(direct, "102").quote).toEqual({ text: "Hello there", messageId: "101" });
+    expect(shown(direct, "102").quote).toEqual({
+      text: "Hello there",
+      messageId: "101",
+      author: "Alice Example",
+    });
     const group = show(chat, GROUP);
     expect(shown(group, "203").quote).toEqual({ text: "Earlier message not exported" });
     expect(shown(group, "202").quote?.messageId).toBe("201");

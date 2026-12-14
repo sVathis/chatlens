@@ -88,7 +88,7 @@ describe("the Skype look", () => {
     const bubble = await renderBubble({});
     await waitFor(() => bubble.querySelector("[data-skype-bubble]") !== null, "the bubble");
     expect(bubble.querySelector("[data-skype-meta]")?.textContent).toBe("Synthetic Other, 12:48 PM");
-    const avatar = bubble.querySelector("[data-skype-avatar]")!;
+    const avatar = bubble.querySelector("[data-contact-avatar]")!;
     expect(avatar.textContent).toBe("SO");
     expect(avatar.hasAttribute("data-has-picture")).toBe(false);
     expect(bubble.querySelector("[data-skype-smiley]")).not.toBeNull();
@@ -99,14 +99,14 @@ describe("the Skype look", () => {
     const bubble = await renderBubble({}, false);
     await waitFor(() => bubble.querySelector("[data-skype-bubble]") !== null, "the bubble");
     expect(bubble.querySelector("[data-skype-meta]")).toBeNull();
-    expect(bubble.querySelector("[data-skype-avatar]")).toBeNull();
+    expect(bubble.querySelector("[data-contact-avatar]")).toBeNull();
   });
 
   it("shows only the time above the owner's messages, with no picture or smiley", async () => {
     const bubble = await renderBubble({ from: OWNER_ID, isOwner: true, displayName: "Synthetic Owner" });
     await waitFor(() => bubble.querySelector("[data-skype-bubble]") !== null, "the bubble");
     expect(bubble.querySelector("[data-skype-meta]")?.textContent).toBe("12:48 PM");
-    expect(bubble.querySelector("[data-skype-avatar]")).toBeNull();
+    expect(bubble.querySelector("[data-contact-avatar]")).toBeNull();
     expect(bubble.querySelector("[data-skype-smiley]")).toBeNull();
   });
 
@@ -124,10 +124,10 @@ describe("the Skype look", () => {
     expect(await useAvatarStore.getState().setPicture(OTHER_ID, picture)).toBe("session-only");
 
     await waitFor(
-      () => bubble.querySelector("[data-skype-avatar][data-has-picture]") !== null,
+      () => bubble.querySelector("[data-contact-avatar][data-has-picture]") !== null,
       "the picture",
     );
-    expect(bubble.querySelector("[data-skype-avatar][data-picture-unsaved]")).not.toBeNull();
+    expect(bubble.querySelector("[data-contact-avatar][data-picture-unsaved]")).not.toBeNull();
     expect(useAvatarStore.getState().urls[OTHER_ID]).toMatch(/^blob:synthetic\//);
 
     // The chat with that person shows the same picture in the list
@@ -136,7 +136,7 @@ describe("the Skype look", () => {
     await waitFor(
       () =>
         document.querySelector(
-          `[data-conversation-id="${CONVERSATION_ID}"] [data-skype-avatar][data-has-picture]`,
+          `[data-conversation-id="${CONVERSATION_ID}"] [data-contact-avatar][data-has-picture]`,
         ) !== null,
       "the picture in the list",
     );
@@ -189,14 +189,14 @@ describe("the Skype look", () => {
     );
     await waitFor(() => document.querySelector("[data-skype-row]") !== null, "the bubble");
     expect(document.querySelector("[data-skype-meta]")!.textContent).toBe("Shown Name, 12:48 PM");
-    expect(document.querySelector("[data-skype-avatar]")!.textContent).toBe("SN");
+    expect(document.querySelector("[data-contact-avatar]")!.textContent).toBe("SN");
 
     // A picture is kept by sender ID, so it follows the person whichever side they are on
     await useAvatarStore
       .getState()
       .setPicture(OWNER_ID, new File(["synthetic"], "owner.png", { type: "image/png" }));
     await waitFor(
-      () => document.querySelector("[data-skype-avatar][data-has-picture]") !== null,
+      () => document.querySelector("[data-contact-avatar][data-has-picture]") !== null,
       "the owner's picture",
     );
   });

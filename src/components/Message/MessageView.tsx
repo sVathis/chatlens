@@ -435,6 +435,8 @@ export function MessageView() {
     <Stack gap={0} h="100%">
       <MessageHeader
         title={headerTitle}
+        subtitle={conversation.subtitle}
+        avatarId={conversation.contactId ?? conversation.id}
         swapped={swapped}
         onRoleSwap={handleRoleSwap}
         onMediaGallery={handleOpenMediaGallery}

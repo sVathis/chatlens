@@ -95,7 +95,8 @@ export interface ViberMsg {
   link?: { url?: string; title?: string };
   media?: ViberMedia;
   sticker?: { id?: number; path?: string };
-  replyTo?: { text?: string; messageId?: string };
+  /** `author` is known when the quoted message is in the chat. */
+  replyTo?: { text?: string; messageId?: string; author?: string };
   edited?: boolean;
   forwarded?: boolean;
   location?: { lat?: number; lon?: number };

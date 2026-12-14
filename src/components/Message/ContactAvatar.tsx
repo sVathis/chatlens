@@ -3,7 +3,7 @@ import { IconPhoto, IconTrash } from "@tabler/icons-react";
 import { avatarColor, initials } from "../../look/avatar";
 import { MAX_AVATAR_BYTES, useAvatarStore, useAvatarUrl } from "../../look/avatarStore";
 
-interface SkypeAvatarProps {
+interface ContactAvatarProps {
   /** The person's ID in the export: the picture is stored under it. */
   id: string;
   name: string | null | undefined;
@@ -13,11 +13,11 @@ interface SkypeAvatarProps {
 }
 
 /**
- * A person's round picture, like Skype's: the picture the user chose for them, or their
- * initials on a colour of their own. Exports carry no profile pictures, so with
+ * A person's round picture, as Skype and Viber show them: the picture the user chose for
+ * them, or their initials on a colour of their own. Exports carry no profile pictures, so with
  * `editable` the avatar is a button that lets the user pick one (kept in this browser).
  */
-export function SkypeAvatar({ id, name, size, editable = false }: SkypeAvatarProps) {
+export function ContactAvatar({ id, name, size, editable = false }: ContactAvatarProps) {
   const url = useAvatarUrl(id);
   const unsaved = useAvatarStore((state) => state.unsaved[id] === true);
   const label = name ?? undefined;
@@ -29,7 +29,7 @@ export function SkypeAvatar({ id, name, size, editable = false }: SkypeAvatarPro
       radius="xl"
       color="white"
       alt={label}
-      data-skype-avatar
+      data-contact-avatar
       data-has-picture={url ? true : undefined}
       data-picture-unsaved={unsaved || undefined}
       styles={{

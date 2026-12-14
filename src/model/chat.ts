@@ -39,6 +39,13 @@ export interface ChatConversation {
   /** How many people are in a group, when the export says so. */
   memberCount?: number;
   /**
+   * In a chat with one other person, that person's ID (as messages' `from` gives it), when
+   * it isn't the conversation's own ID. Their picture stands for the chat.
+   */
+  contactId?: string;
+  /** Shown under the title, such as the other person's phone number. */
+  subtitle?: string;
+  /**
    * True for a conversation that holds nothing but emoji (and system events), such as the
    * little threads Skype records for reactions sent during a call. The conversation list
    * keeps these together, out of the way.
