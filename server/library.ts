@@ -1,14 +1,28 @@
 import type { Database } from "bun:sqlite";
-import { copyFileSync, constants, mkdirSync, rmSync, statSync } from "node:fs";
+import { constants, mkdirSync, rmSync } from "node:fs";
+import { copyFile, stat } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import type { ChatConversation, ChatExport, ChatPerson } from "../src/model/chat";
-import type { ArchiveSummary, ConversationSummary, OpenedArchive } from "../src/storage/types";
+import type {
+  ArchiveDetails,
+  ArchiveSummary,
+  ConversationSummary,
+  ImportCounts,
+  ImportLogEntry,
+  OpenedArchive,
+} from "../src/storage/types";
 import { openDatabase } from "./db";
 
 /** The library on disk: the database, and the media folder beside it. */
 export interface Library {
   db: Database;
   mediaDir: string;
+  /**
+   * Runs work that changes the library (an import, a removal) on its own: each waits for
+   * the one before it, so two browser tabs can't change the same archive at once. An
+   * import is long and lets the server answer other requests while it copies files.
+   */
+  exclusive<T>(work: () => T | Promise<T>): Promise<T>;
   close(): void;
 }
 
@@ -16,7 +30,27 @@ export function openLibrary(dataDir: string): Library {
   const db = openDatabase(dataDir);
   const mediaDir = resolve(dataDir, "media");
   mkdirSync(mediaDir, { recursive: true });
-  return { db, mediaDir, close: () => db.close() };
+
+  // An import the server didn't live to finish left an archive that was never listed:
+  // clear it and the media copied for it away
+  const unfinished = db.query("SELECT id FROM archives WHERE state = 'importing'").all() as { id: number }[];
+  for (const { id } of unfinished) {
+    db.query("DELETE FROM archives WHERE id = ?").run(id);
+    rmSync(join(mediaDir, String(id)), { recursive: true, force: true });
+  }
+
+  let last: Promise<unknown> = Promise.resolve();
+  return {
+    db,
+    mediaDir,
+    exclusive: (work) => {
+      // After whatever is under way, whether it worked or not
+      const run = last.then(work, work);
+      last = run.catch(() => {});
+      return run;
+    },
+    close: () => db.close(),
+  };
 }
 
 /** A file to copy into the library: its key in the export, and where it is now. */
@@ -33,6 +67,13 @@ export interface ArchiveToStore {
   /** The list's line for a conversation, as the source's adapter words it. */
   preview: (conversation: ChatConversation) => string;
   media?: MediaToStore[];
+  /** For the import log, when the export came from a source folder. */
+  importRecord?: ImportRecord;
+}
+
+export interface ImportRecord {
+  sourcePath: string;
+  exportStamp: string;
 }
 
 interface ArchiveRow {
@@ -59,97 +100,195 @@ function storedName(index: number, key: string): string {
   return `${index.toString(36).padStart(6, "0")}${extension}`;
 }
 
+/** A media file copied into the library, ready for its row. */
+export interface CopiedMedia {
+  key: string;
+  /** Its place under the media folder. */
+  path: string;
+  size: number;
+}
+
 /**
- * Stores an export as a new archive: its rows in one transaction, and its media copied
- * into the library. If anything fails, the database and the media folder are left as
- * they were. The files in `media` are only read.
+ * Copies files into an archive's media folder, one at a time and without holding the
+ * server up: this is the long part of an import. Names start with `prefix`, which the
+ * caller makes unique within the archive. Nothing is ever written over; `copied` is filled
+ * as it goes, so the caller can take back what was copied if something fails.
  */
-export function storeArchive(library: Library, input: ArchiveToStore): ArchiveSummary {
+export async function copyMedia(
+  library: Library,
+  archiveId: number,
+  media: MediaToStore[],
+  prefix: string,
+  copied: CopiedMedia[],
+): Promise<void> {
+  const dir = join(library.mediaDir, String(archiveId));
+  for (const [index, { key, file }] of media.entries()) {
+    const name = prefix + storedName(index, key);
+    await copyFile(file, join(dir, name), constants.COPYFILE_EXCL);
+    copied.push({ key, path: `${archiveId}/${name}`, size: (await stat(file)).size });
+  }
+}
+
+/** Writes a conversation's row and its messages (newest first). */
+export function insertConversation(
+  db: Database,
+  archiveId: number,
+  position: number,
+  conversation: ChatConversation,
+  preview: string,
+  missingSince: (messageId: string) => number | null = () => null,
+): void {
+  db.query(
+    `INSERT INTO conversations (archive_id, id, position, title, kind, member_count, contact_id,
+       avatar_key, last_activity, message_count, preview, emoji_only, shown_on_json, reactions_json)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(
+    archiveId,
+    conversation.id,
+    position,
+    conversation.title,
+    conversation.kind ?? null,
+    conversation.memberCount ?? null,
+    conversation.contactId ?? null,
+    conversation.avatarKey ?? null,
+    conversation.lastActivity,
+    conversation.messages.length,
+    preview,
+    conversation.emojiOnly ? 1 : 0,
+    conversation.shownOn ? JSON.stringify(conversation.shownOn) : null,
+    conversation.reactions ? JSON.stringify(conversation.reactions) : null,
+  );
+  insertMessages(db, archiveId, conversation, missingSince);
+}
+
+export function insertMessages(
+  db: Database,
+  archiveId: number,
+  conversation: Pick<ChatConversation, "id" | "messages">,
+  missingSince: (messageId: string) => number | null = () => null,
+): void {
+  const addMessage = db.query(
+    `INSERT INTO messages (archive_id, conversation_id, id, position, body_json, missing_since_import)
+     VALUES (?, ?, ?, ?, ?, ?)`,
+  );
+  conversation.messages.forEach((message, index) => {
+    addMessage.run(
+      archiveId,
+      conversation.id,
+      message.id,
+      index,
+      JSON.stringify(message),
+      missingSince(message.id),
+    );
+  });
+}
+
+export function upsertPeople(
+  db: Database,
+  archiveId: number,
+  people: Record<string, ChatPerson> | undefined,
+): void {
+  const put = db.query(
+    `INSERT INTO people (archive_id, id, name, number, avatar_key) VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT (archive_id, id) DO UPDATE SET
+       name = excluded.name, number = excluded.number, avatar_key = excluded.avatar_key`,
+  );
+  for (const [id, person] of Object.entries(people ?? {})) {
+    put.run(archiveId, id, person.name ?? null, person.number ?? null, person.avatarKey ?? null);
+  }
+}
+
+export type { ImportCounts };
+
+export function recordImport(
+  db: Database,
+  archiveId: number,
+  record: ImportRecord,
+  counts: ImportCounts,
+): number {
+  const { id } = db
+    .query(
+      `INSERT INTO imports (archive_id, source_path, export_stamp, imported_at, added, updated, unchanged, kept_missing)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+    )
+    .get(
+      archiveId,
+      record.sourcePath,
+      record.exportStamp,
+      new Date().toISOString(),
+      counts.added,
+      counts.updated,
+      counts.unchanged,
+      counts.keptMissing,
+    ) as { id: number };
+  return id;
+}
+
+/**
+ * Stores an export as a new archive. The archive is first only reserved (not listed), its
+ * media is copied in, and then all of its rows are written in one transaction, which is
+ * also what makes it appear. If anything fails, the database and the media folder are
+ * left as they were. The files in `media` are only read.
+ */
+export async function storeArchive(library: Library, input: ArchiveToStore): Promise<ArchiveSummary> {
   const { db, mediaDir } = library;
   const { data } = input;
+  const media = input.media ?? [];
+  const now = new Date().toISOString();
+
+  const row = db
+    .query(
+      `INSERT INTO archives (source, account_key, owner_id, label, exported_at, created_at, updated_at, state)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'importing') RETURNING id, source, owner_id, label, exported_at`,
+    )
+    .get(data.source, input.accountKey ?? null, data.ownerId, input.label, data.exportedAt, now, now) as ArchiveRow;
+  const archiveId = row.id;
   let archiveDir: string | null = null;
 
   try {
-    return db.transaction(() => {
-      const now = new Date().toISOString();
-      const row = db
-        .query(
-          `INSERT INTO archives (source, account_key, owner_id, label, exported_at, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id, source, owner_id, label, exported_at`,
-        )
-        .get(
-          data.source,
-          input.accountKey ?? null,
-          data.ownerId,
-          input.label,
-          data.exportedAt,
-          now,
-          now,
-        ) as ArchiveRow;
-      const archiveId = row.id;
+    const copied: CopiedMedia[] = [];
+    if (media.length > 0) {
+      const targetDir = join(mediaDir, String(archiveId));
+      // Fails if the folder is already there (left by an interrupted run, or restored
+      // from a backup): that one isn't this archive's, so it is not written into
+      mkdirSync(targetDir);
+      // Only now is it ours to remove, should anything below fail
+      archiveDir = targetDir;
+      await copyMedia(library, archiveId, media, "", copied);
+    }
 
-      const addPerson = db.query(
-        "INSERT INTO people (archive_id, id, name, number, avatar_key) VALUES (?, ?, ?, ?, ?)",
-      );
-      for (const [id, person] of Object.entries(data.people ?? {})) {
-        addPerson.run(archiveId, id, person.name ?? null, person.number ?? null, person.avatarKey ?? null);
-      }
-
-      const addConversation = db.query(
-        `INSERT INTO conversations (archive_id, id, position, title, kind, member_count, contact_id,
-           avatar_key, last_activity, message_count, preview, emoji_only, shown_on_json, reactions_json)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      );
-      const addMessage = db.query(
-        "INSERT INTO messages (archive_id, conversation_id, id, position, body_json) VALUES (?, ?, ?, ?, ?)",
-      );
+    db.transaction(() => {
+      upsertPeople(db, archiveId, data.people);
       data.conversations.forEach((conversation, position) => {
-        addConversation.run(
-          archiveId,
-          conversation.id,
-          position,
-          conversation.title,
-          conversation.kind ?? null,
-          conversation.memberCount ?? null,
-          conversation.contactId ?? null,
-          conversation.avatarKey ?? null,
-          conversation.lastActivity,
-          conversation.messages.length,
-          input.preview(conversation),
-          conversation.emojiOnly ? 1 : 0,
-          conversation.shownOn ? JSON.stringify(conversation.shownOn) : null,
-          conversation.reactions ? JSON.stringify(conversation.reactions) : null,
-        );
-        conversation.messages.forEach((message, index) => {
-          addMessage.run(archiveId, conversation.id, message.id, index, JSON.stringify(message));
-        });
+        insertConversation(db, archiveId, position, conversation, input.preview(conversation));
       });
-
-      const media = input.media ?? [];
-      if (media.length > 0) {
-        const targetDir = join(mediaDir, String(archiveId));
-        // Fails if the folder is already there (left by an interrupted run, or restored
-        // from a backup): that one isn't this archive's, so it is not written into
-        mkdirSync(targetDir);
-        // Only now is it ours to remove, should anything below fail
-        archiveDir = targetDir;
-        const addMedia = db.query(
-          "INSERT INTO media (archive_id, key, path, size) VALUES (?, ?, ?, ?)",
-        );
-        media.forEach(({ key, file }, index) => {
-          const name = storedName(index, key);
-          // Never over a file that is already there
-          copyFileSync(file, join(targetDir, name), constants.COPYFILE_EXCL);
-          addMedia.run(archiveId, key, `${archiveId}/${name}`, statSync(file).size);
-        });
+      const addMedia = db.query("INSERT INTO media (archive_id, key, path, size) VALUES (?, ?, ?, ?)");
+      for (const file of copied) addMedia.run(archiveId, file.key, file.path, file.size);
+      if (input.importRecord) {
+        const added = data.conversations.reduce((sum, c) => sum + c.messages.length, 0);
+        recordImport(db, archiveId, input.importRecord, { added, updated: 0, unchanged: 0, keptMissing: 0 });
       }
-
-      return toSummary(row);
+      db.query("UPDATE archives SET state = 'ready' WHERE id = ?").run(archiveId);
     })();
+    return toSummary(row);
   } catch (error) {
+    db.query("DELETE FROM archives WHERE id = ?").run(archiveId);
     if (archiveDir) rmSync(archiveDir, { recursive: true, force: true });
     throw error;
   }
+}
+
+/**
+ * Removes an archive: its rows, then its media folder. Contact pictures are not part of
+ * an archive and stay. False when there is no such archive.
+ */
+export function removeArchive(library: Library, archiveId: number): boolean {
+  const { changes } = library.db
+    .query("DELETE FROM archives WHERE id = ? AND state = 'ready'")
+    .run(archiveId);
+  if (changes === 0) return false;
+  rmSync(join(library.mediaDir, String(archiveId)), { recursive: true, force: true });
+  return true;
 }
 
 /**
@@ -168,23 +307,68 @@ export function listArchives(
   const { db } = library;
   const rows = (
     conversationId === undefined
-      ? db.query(`SELECT ${columns} FROM archives ${order}`).all()
+      ? db.query(`SELECT ${columns} FROM archives WHERE state = 'ready' ${order}`).all()
       : messageId === undefined
         ? db
             .query(
               `SELECT ${columns} FROM archives
-               WHERE id IN (SELECT archive_id FROM conversations WHERE id = ?) ${order}`,
+               WHERE state = 'ready'
+                 AND id IN (SELECT archive_id FROM conversations WHERE id = ?) ${order}`,
             )
             .all(conversationId)
         : db
             .query(
               `SELECT ${columns} FROM archives
-               WHERE id IN (SELECT archive_id FROM messages WHERE conversation_id = ? AND id = ?)
+               WHERE state = 'ready'
+                 AND id IN (SELECT archive_id FROM messages WHERE conversation_id = ? AND id = ?)
                ${order}`,
             )
             .all(conversationId, messageId)
   ) as ArchiveRow[];
   return rows.map(toSummary);
+}
+
+/** Every archive with its size and its import log, for the Library screen. */
+export function describeArchives(library: Library): ArchiveDetails[] {
+  const { db } = library;
+  const count = (table: string, archiveId: number) =>
+    (db.query(`SELECT count(*) AS n FROM ${table} WHERE archive_id = ?`).get(archiveId) as { n: number }).n;
+  const log = db.query(
+    `SELECT id, source_path, export_stamp, imported_at, added, updated, unchanged, kept_missing
+     FROM imports WHERE archive_id = ? ORDER BY id DESC`,
+  );
+
+  return listArchives(library).map((archive) => {
+    const id = Number(archive.id);
+    const rows = log.all(id) as {
+      id: number;
+      source_path: string;
+      export_stamp: string;
+      imported_at: string;
+      added: number;
+      updated: number;
+      unchanged: number;
+      kept_missing: number;
+    }[];
+    return {
+      ...archive,
+      conversations: count("conversations", id),
+      messages: count("messages", id),
+      mediaFiles: count("media", id),
+      imports: rows.map(
+        (row): ImportLogEntry => ({
+          id: row.id,
+          sourcePath: row.source_path,
+          exportStamp: row.export_stamp,
+          importedAt: row.imported_at,
+          added: row.added,
+          updated: row.updated,
+          unchanged: row.unchanged,
+          keptMissing: row.kept_missing,
+        }),
+      ),
+    };
+  });
 }
 
 /** An archive's ID as the database has it, or null for anything that isn't one. */
@@ -213,7 +397,7 @@ export function readArchive(
 ): (OpenedArchive & { mediaKeys: string[] }) | null {
   const { db } = library;
   const row = db
-    .query("SELECT id, source, owner_id, label, exported_at FROM archives WHERE id = ?")
+    .query("SELECT id, source, owner_id, label, exported_at FROM archives WHERE id = ? AND state = 'ready'")
     .get(archiveId) as ArchiveRow | null;
   if (!row) return null;
 

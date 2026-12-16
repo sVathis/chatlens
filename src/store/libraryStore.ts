@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { leaveLink } from "../hooks/useDeepLinkNavigation";
-import { getArchiveStore, type ArchiveSummary } from "../storage";
+import { MEMORY_ARCHIVE_PREFIX, getArchiveStore, type ArchiveSummary } from "../storage";
 import type { DeepLinkTarget } from "../utils/deepLink";
 import { useMessageStore } from "./messageStore";
 
@@ -27,6 +27,15 @@ interface LibraryState {
    * nothing takes them back to where the link pointed.
    */
   chooseArchive: (archiveId: string) => Promise<void>;
+  /**
+   * Lists the archives again, after one was imported or removed. If the archive on screen
+   * is gone, another takes its place, or the upload screen when none is left.
+   */
+  refresh: () => Promise<void>;
+  /** Whether the Library screen (importing, removing) is open. */
+  screenOpen: boolean;
+  openScreen: () => void;
+  closeScreen: () => void;
 }
 
 /**
@@ -135,6 +144,27 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     leaveLink();
     await useMessageStore.getState().openArchive(archiveId);
   },
+
+  refresh: async () => {
+    const store = getArchiveStore();
+    if (store.kind !== "server") return;
+    const archives = await store.listArchives();
+    set({ archives, status: "ready", error: null });
+
+    // The archive on screen may be the one that was just removed
+    const { archiveId, unloadExport, openArchive } = useMessageStore.getState();
+    const onScreen = archiveId !== null && !archiveId.startsWith(MEMORY_ARCHIVE_PREFIX);
+    if (onScreen && !archives.some((archive) => archive.id === archiveId)) {
+      searches++;
+      leaveLink();
+      unloadExport();
+      if (archives[0]) await openArchive(archives[0].id);
+    }
+  },
+
+  screenOpen: false,
+  openScreen: () => set({ screenOpen: true }),
+  closeScreen: () => set({ screenOpen: false }),
 }));
 
 /** Whether the library is being read, so there is nothing to show yet. */

@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { createHandler } from "./http";
 import { openLibrary } from "./library";
+import type { SourceRoots } from "./sources";
 
 /**
  * The ChatLens server: the library's API and, when the app is built, the app itself.
@@ -9,6 +10,8 @@ import { openLibrary } from "./library";
  *
  *   CHATLENS_DATA    where the database and media are kept   (default ./data)
  *   CHATLENS_STATIC  the built app to serve                  (default ./dist, if it exists)
+ *   CHATLENS_SOURCE_SKYPE, CHATLENS_SOURCE_VIBER, CHATLENS_SOURCE_GMAIL
+ *                    the folders exports are imported from; they are only read
  *   CHATLENS_HOST    the address to listen on                (default 0.0.0.0: the whole LAN)
  *   PORT             the port                                (default 4180)
  */
@@ -16,12 +19,23 @@ const dataDir = resolve(process.env.CHATLENS_DATA || "data");
 const staticDir = resolve(process.env.CHATLENS_STATIC || "dist");
 const port = Number(process.env.PORT || 4180);
 const hostname = process.env.CHATLENS_HOST || "0.0.0.0";
+// A kind with no folder given isn't offered for import
+const folder = (value: string | undefined) => (value ? resolve(value) : undefined);
+const sources: SourceRoots = {
+  skype: folder(process.env.CHATLENS_SOURCE_SKYPE),
+  viber: folder(process.env.CHATLENS_SOURCE_VIBER),
+  gmail: folder(process.env.CHATLENS_SOURCE_GMAIL),
+};
 
 const library = openLibrary(dataDir);
 const server = Bun.serve({
   port,
   hostname,
-  fetch: createHandler({ library, staticDir: existsSync(staticDir) ? staticDir : undefined }),
+  fetch: createHandler({
+    library,
+    staticDir: existsSync(staticDir) ? staticDir : undefined,
+    sources,
+  }),
 });
 
 console.log(`ChatLens server on http://${server.hostname}:${server.port} (data: ${dataDir})`);

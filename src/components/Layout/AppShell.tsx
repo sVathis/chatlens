@@ -5,6 +5,7 @@ import { IconChevronRight } from "@tabler/icons-react";
 import { ColorSchemeToggle } from "../ColorSchemeToggle/ColorSchemeToggle";
 import { Sidebar } from "./Sidebar";
 import { MainContent } from "./MainContent";
+import { LibraryScreen } from "./LibraryScreen";
 
 export function AppShell() {
 	const [opened, { toggle }] = useDisclosure();
@@ -61,6 +62,8 @@ export function AppShell() {
 			<MantineAppShell.Main>
 				<MainContent />
 			</MantineAppShell.Main>
+			{/* Opened from the sidebar or the empty-library notice; nothing without a server */}
+			<LibraryScreen />
 		</MantineAppShell>
 	);
 }

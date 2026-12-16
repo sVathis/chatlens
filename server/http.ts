@@ -1,13 +1,17 @@
 import { existsSync, statSync } from "node:fs";
 import { resolve, sep } from "node:path";
+import { ImportError, previewImport, runImport } from "./importer";
 import {
+  describeArchives,
   findMedia,
   listArchives,
   parseArchiveId,
   readArchive,
   readConversationJson,
+  removeArchive,
   type Library,
 } from "./library";
+import { scanSources, type SourceRoots } from "./sources";
 
 /** What `GET /api/health` answers, which is how the app tells a ChatLens server from any other. */
 export const HEALTH = { app: "chatlens", api: 1 } as const;
@@ -16,7 +20,12 @@ export interface ServerOptions {
   library: Library;
   /** The built app (vite's `dist`), served for everything outside /api. Optional. */
   staticDir?: string;
+  /** The folders exports are imported from. Without any, nothing can be imported. */
+  sources?: SourceRoots;
 }
+
+/** The header the app sends with every request that changes the library (see isOwnRequest). */
+export const WRITE_HEADER = "X-ChatLens";
 
 // Nothing the API says should be kept by a browser or a proxy: it is private, and it changes
 const API_HEADERS = {
@@ -206,15 +215,94 @@ function serveStatic(url: URL, staticDir: string): Response {
   });
 }
 
-/** Answers a request. The library is only read: every route is a GET. */
-export function createHandler({ library, staticDir }: ServerOptions) {
-  return (request: Request): Response => {
-    if (request.method !== "GET" && request.method !== "HEAD") {
-      return new Response("Method not allowed", { status: 405, headers: { Allow: "GET, HEAD" } });
+/**
+ * Whether a request that changes the library comes from the ChatLens page itself. There
+ * is no login, so this is what keeps another website, open in a browser on the same
+ * network, from importing or removing archives behind the user's back:
+ * - the app's own header, which a page of another origin can't send without the browser
+ *   first asking this server for permission, which it never gives (no CORS headers);
+ * - an Origin, when the browser sends one, that names this server.
+ */
+function isOwnRequest(request: Request, url: URL): boolean {
+  if (request.headers.get(WRITE_HEADER) !== "1") return false;
+  const origin = request.headers.get("Origin");
+  if (origin === null) return true;
+  try {
+    return new URL(origin).host === (request.headers.get("Host") ?? url.host);
+  } catch {
+    return false;
+  }
+}
+
+async function readBody(request: Request): Promise<Record<string, unknown> | null> {
+  if (!(request.headers.get("Content-Type") ?? "").toLowerCase().startsWith("application/json")) {
+    return null;
+  }
+  try {
+    const body: unknown = await request.json();
+    return body && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The routes that change the library: importing an export, and removing an archive. */
+async function handleWrite(
+  request: Request,
+  url: URL,
+  library: Library,
+  sources: SourceRoots,
+): Promise<Response> {
+  if (!isOwnRequest(request, url)) return json({ error: "This request didn't come from ChatLens." }, 403);
+  const path = url.pathname.slice("/api/".length).split("/");
+
+  try {
+    if (request.method === "DELETE" && path.length === 2 && path[0] === "archives") {
+      const archiveId = parseArchiveId(path[1]);
+      return archiveId !== null && (await library.exclusive(() => removeArchive(library, archiveId)))
+        ? json({ removed: path[1] })
+        : notFound("Archive");
     }
 
+    if (request.method === "POST" && path[0] === "imports" && path.length <= 2) {
+      const preview = path[1] === "preview";
+      if (path.length === 2 && !preview) return notFound("Endpoint");
+      const body = await readBody(request);
+      if (!body || typeof body.source !== "string" || typeof body.path !== "string") {
+        return json({ error: "Expected JSON with a source and a path." }, 400);
+      }
+      return json(
+        preview
+          ? await previewImport(library, sources, body.source, body.path)
+          : await runImport(library, sources, body.source, body.path, { separate: body.separate === true }),
+      );
+    }
+  } catch (error) {
+    if (error instanceof ImportError) return json({ error: error.message }, error.status);
+    console.error("[server] Import failed:", error);
+    return json({ error: "The import failed. Nothing was changed." }, 500);
+  }
+
+  return new Response("Method not allowed", { status: 405, headers: { Allow: "GET, HEAD" } });
+}
+
+/**
+ * Answers a request. Everything is a read, except importing an export (POST /api/imports)
+ * and removing an archive (DELETE /api/archives/:id).
+ */
+export function createHandler({ library, staticDir, sources = {} }: ServerOptions) {
+  return (request: Request): Response | Promise<Response> => {
     const url = new URL(request.url);
+    if (request.method !== "GET" && request.method !== "HEAD") {
+      return url.pathname.startsWith("/api/")
+        ? handleWrite(request, url, library, sources)
+        : new Response("Method not allowed", { status: 405, headers: { Allow: "GET, HEAD" } });
+    }
+
     try {
+      if (url.pathname === "/api/library") {
+        return json({ archives: describeArchives(library), sources: scanSources(sources) });
+      }
       if (url.pathname === "/api" || url.pathname.startsWith("/api/")) {
         return handleApi(request, url, library);
       }

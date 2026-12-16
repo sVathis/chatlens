@@ -31,7 +31,7 @@ function checkVersion(data: ViberExport): void {
 const personId = (contactId: number) => `viber:${contactId}`;
 
 /** A phone number with only its digits and a leading +, so spacing doesn't make two of one. */
-function normalizeNumber(number: string | undefined): string | undefined {
+export function normalizeNumber(number: string | undefined): string | undefined {
   const cleaned = number?.trim().replace(/[^\d+]/g, "").replace(/(?!^)\+/g, "");
   return cleaned && /\d{5,}/.test(cleaned) ? cleaned : undefined;
 }

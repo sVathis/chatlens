@@ -42,7 +42,7 @@ export function store(
   data: ChatExport,
   label: string,
   media: MediaToStore[] = [],
-): ArchiveSummary {
+): Promise<ArchiveSummary> {
   const source = getSource(data.source);
   return storeArchive(library, {
     data,
