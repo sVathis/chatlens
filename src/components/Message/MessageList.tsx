@@ -286,6 +286,9 @@ export function MessageList({
                 <div
                   data-message-id={message.id}
                   data-deeplink-target={isDeepLinkTarget || undefined}
+                  // The scroll to it has finished: until then the list keeps correcting
+                  // its position, and would undo any other scroll
+                  data-deeplink-settled={(isDeepLinkTarget && deepLinkHighlight.settled) || undefined}
                   className={[
                     "chatlens-message-row",
                     isDeepLinkTarget && "chatlens-deeplink-target",

@@ -1,5 +1,12 @@
 import { Box, Paper, Stack, Text } from "@mantine/core";
-import { IconArrowBackUp, IconHeart, IconPhone } from "@tabler/icons-react";
+import {
+  IconArrowBackUp,
+  IconArrowDownLeft,
+  IconArrowUpRight,
+  IconHeart,
+  IconPhone,
+  IconVideo,
+} from "@tabler/icons-react";
 import { avatarColor } from "../../look/avatar";
 import { viberLook as look } from "../../look";
 import {
@@ -22,6 +29,7 @@ import { ContactLine, ForwardedNote, LinkCard, LocationLine } from "./MessagePar
 import { ViberQuote } from "./ViberQuote";
 import { ReactionChips } from "./ReactionChips";
 import type { Reaction } from "../../model/chat";
+import type { ProcessedMessage } from "../../types/messages";
 import { DateTimeText } from "./MessageParts";
 
 const AVATAR_SIZE = 32;
@@ -93,16 +101,23 @@ function HeartButton() {
   );
 }
 
-/** A system message, notice or date: a small grey pill in the middle of the chat. */
+/**
+ * A system message or notice: a small grey pill in the middle of the chat, with its date
+ * and time under its text. Viber shows none there, but each entry of an archive says when
+ * it happened, and most of all one whose meaning the export doesn't give.
+ */
 function CenterPill({
   copyLink,
   html,
+  timestamp,
   reactions,
 }: {
   copyLink: React.ReactNode;
   html: string;
+  timestamp: string;
   reactions?: Reaction[];
 }) {
+  const time = formatViberDateTime(timestamp);
   return (
     <Box ta="center" py={10} px={16} style={{ fontFamily: VIBER_FONT }}>
       <Box
@@ -112,14 +127,21 @@ function CenterPill({
         py={5}
         maw="80%"
         data-center-pill
-        style={{ borderRadius: 999, background: "light-dark(rgba(0, 0, 0, 0.06), rgba(255, 255, 255, 0.08))" }}
+        title={formatViberFullTime(timestamp)}
+        style={{ borderRadius: 16, background: "light-dark(rgba(0, 0, 0, 0.06), rgba(255, 255, 255, 0.08))" }}
       >
         <Text
           size="xs"
           fw={500}
+          data-pill-text
           style={{ color: VIBER_META_COLOR }}
           dangerouslySetInnerHTML={{ __html: html }}
         />
+        {time && (
+          <Text fz={11} lh="16px" data-pill-time style={{ color: VIBER_META_COLOR }}>
+            <DateTimeText text={time} />
+          </Text>
+        )}
         {copyLink}
       </Box>
       {reactions && <ReactionChips reactions={reactions} />}
@@ -128,27 +150,46 @@ function CenterPill({
 }
 
 /**
- * A call, as Viber shows one: a grey pill in the middle with the call on the first line,
- * the time on the second, and a round phone icon at the right. The export records no
- * call details (direction, length, video), so it says only who the call was with.
+ * A call, as Viber shows one: a grey bubble with the call on the first line, an arrow for
+ * its direction and the time on the second, and a round phone or camera icon at the
+ * right. It has no heart: Viber gives calls none. It sits on the side the export puts it,
+ * and in the middle when the export doesn't say (ViberPC-Export records no direction,
+ * length or video yet, so its calls say only who they were with).
  */
 function CallPill({
   html,
   timestamp,
+  call,
+  isOwner,
   copyLink,
   reactions,
 }: {
   html: string;
   timestamp: string;
-  copyLink: React.ReactNode;
+  call?: ProcessedMessage["call"];
+  isOwner: boolean;
+  copyLink: (placement: "start" | "end") => React.ReactNode;
   reactions?: Reaction[];
 }) {
+  const side = call?.sided ? (isOwner ? "end" : "start") : "center";
+  const Arrow =
+    call?.direction === "incoming"
+      ? IconArrowDownLeft
+      : call?.direction === "outgoing"
+        ? IconArrowUpRight
+        : null;
+  const Icon = call?.video ? IconVideo : IconPhone;
   return (
-    <Box ta="center" py={10} px={16} style={{ fontFamily: VIBER_FONT }}>
+    <Box
+      ta={side === "center" ? "center" : side === "end" ? "right" : "left"}
+      py={10}
+      px={side === "center" ? 16 : 18}
+      style={{ fontFamily: VIBER_FONT }}
+    >
       <Box
         pos="relative"
         display="inline-flex"
-        data-center-pill
+        {...(side === "center" ? { "data-center-pill": true } : { "data-call-side": side })}
         data-viber-call
         title={formatViberFullTime(timestamp)}
         style={{
@@ -164,8 +205,20 @@ function CallPill({
       >
         <Box style={{ minWidth: 0 }}>
           <Text fz={16} lh="22px" c="#ffffff" dangerouslySetInnerHTML={{ __html: html }} />
-          <Text fz={13} lh="18px" c="#ffffff" data-call-time>
-            <DateTimeText text={formatViberDateTime(timestamp)} />
+          <Text fz={13} lh="18px" c="#ffffff">
+            {Arrow && (
+              <Arrow
+                size={15}
+                stroke={1.8}
+                role="img"
+                aria-label={call?.direction === "incoming" ? "Incoming" : "Outgoing"}
+                data-call-direction={call?.direction}
+                style={{ verticalAlign: "-3px", marginRight: 6 }}
+              />
+            )}
+            <span data-call-time>
+              <DateTimeText text={formatViberDateTime(timestamp)} />
+            </span>
           </Text>
         </Box>
         <Box
@@ -181,11 +234,12 @@ function CallPill({
             justifyContent: "center",
           }}
         >
-          <IconPhone size={18} color="#ffffff" />
+          <Icon size={18} color="#ffffff" data-call-icon={call?.video ? "video" : "phone"} />
         </Box>
-        {copyLink}
+        {/* On the owner's side the bubble ends at the edge of the chat: the link goes before it */}
+        {copyLink(side === "end" ? "start" : "end")}
       </Box>
-      {reactions && <ReactionChips reactions={reactions} />}
+      {reactions && <ReactionChips reactions={reactions} align={side} />}
     </Box>
   );
 }
@@ -221,15 +275,24 @@ export function ViberMessageBubble({
   const avatarKey = usePersonAvatarKey(message.from);
 
   if (message.type === "system" || message.type === "notice") {
-    return <CenterPill html={highlighted} copyLink={copyLink("end")} reactions={message.reactions} />;
+    return (
+      <CenterPill
+        html={highlighted}
+        timestamp={message.timestamp}
+        copyLink={copyLink("end")}
+        reactions={message.reactions}
+      />
+    );
   }
   if (message.type === "call") {
     return (
       <CallPill
         html={highlighted}
         timestamp={message.timestamp}
+        call={message.call}
+        isOwner={isOwner}
         reactions={message.reactions}
-        copyLink={copyLink("end")}
+        copyLink={copyLink}
       />
     );
   }

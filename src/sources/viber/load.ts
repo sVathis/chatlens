@@ -153,7 +153,16 @@ export function toChatExport(data: ViberExport, mediaFiles?: Map<string, File>):
         authorName: mine || isCall ? null : contactName(message.authorId),
         outgoing: mine,
       };
-      if (isCall) converted.peerName = contactName(message.peerId);
+      if (isCall) {
+        converted.peerName = contactName(message.peerId);
+        const sided = typeof message.outgoing === "boolean";
+        if (isRecord(message.call) || sided) {
+          converted.call = {
+            ...(isRecord(message.call) ? message.call : {}),
+            ...(sided ? { outgoing: message.outgoing } : {}),
+          };
+        }
+      }
       if (message.text !== undefined) converted.text = message.text;
       if (message.caption !== undefined) converted.caption = message.caption;
       if (message.link) converted.link = message.link;
