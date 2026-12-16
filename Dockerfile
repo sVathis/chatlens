@@ -10,10 +10,17 @@ WORKDIR /app
 COPY package.json bun.lock ./
 RUN bun install --frozen-lockfile
 
-COPY . .
-# The app, type-checked; then the server with everything it imports in one file, so the
-# final image needs no node_modules
-RUN bun run build && bun run build:server
+# Only what the build is made from, each by name. There is no `COPY . .`: this folder may
+# hold exports or a library's data, and nothing that isn't named here can reach a layer.
+# (.dockerignore keeps the same things from being sent to the builder at all.)
+COPY index.html vite.config.ts postcss.config.cjs tsconfig.json tsconfig.*.json ./
+COPY public ./public
+COPY src ./src
+COPY server ./server
+
+# The app; then the server with everything it imports in one file, so the final image
+# needs no node_modules. (Type-checking and the tests are CI's business, not the image's.)
+RUN bunx --bun vite build && bun run build:server
 
 # --- Run -----------------------------------------------------------------------------------
 FROM oven/bun:1.4.4-slim

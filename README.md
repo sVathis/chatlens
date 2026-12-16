@@ -279,7 +279,12 @@ The simplest way to run it is the container: one image with the app and the serv
    ```
    CHATLENS_SKYPE_EXPORTS=/path/to/skype-exports
    CHATLENS_VIBER_EXPORTS=/path/to/viber-exports
+   CHATLENS_GMAIL_EXPORTS=/path/to/an-empty-folder
    ```
+
+   **All three folders must exist** before you start it (the Gmail one can be empty). A folder that isn't there stops the start with an error, so a mistyped path or a network drive that isn't mounted can't pass for a folder with no exports.
+
+   The same file says who can reach ChatLens. `.env.example` sets `CHATLENS_BIND_IP=0.0.0.0`: every device on your network. **There is no login, so whoever can reach it can read every archive, import exports and delete archives.** For this machine only, set `CHATLENS_BIND_IP=127.0.0.1`, which is also what you get with no `.env` at all.
 
 3. Build and start it:
 
@@ -295,12 +300,13 @@ What [`docker-compose.yml`](docker-compose.yml) sets up:
 |---|---|
 | Exports | `/sources/skype`, `/sources/viber` and `/sources/gmail`, mounted **read-only**. Gmail's is reserved: listed, not read |
 | Library | The `chatlens-data` volume at `/data`: the database and the media copied into it. `docker compose down` keeps it; `docker compose down --volumes` deletes it |
-| Port | `4180`, published on every address of the machine (`CHATLENS_PORT` changes it). There is no login, so anyone on your network can read the library. For this machine only, publish it as `127.0.0.1:4180:4180` |
+| Port | `4180` (`CHATLENS_PORT`), published on the address in `CHATLENS_BIND_IP`: `0.0.0.0` for your whole network, `127.0.0.1` (the default when unset) for this machine only, or one address of the machine |
 | Limits | The server runs as an unprivileged user, the container's own files are read-only, and it has no extra capabilities. It can write to `/data` and nowhere else |
 
 Things to know:
 
-- **Opening it by name.** The server answers to an IP address, but not to a name unless told, and inside a container it can't know the machine's name. To use `http://nas.local:4180`, set `CHATLENS_ALLOWED_HOSTS=nas.local` in `.env`.
+- **Opening it by name.** The server answers to an IP address, but not to a name unless told, and inside a container it can't know the machine's name. To use `http://nas.local:4180`, set `CHATLENS_ALLOWED_HOSTS=nas.local` in `.env`. This is not a login: it only keeps other websites from reaching ChatLens through your browser.
+- **Keep private files out of the build.** Building sends only the app's own source to Docker (`.dockerignore` lists what, and leaves everything else out), so exports or a library's data kept in this folder under any name never reach the builder or an image layer. They are only ever mounted.
 - **Reading your exports.** The server runs as user ID 1000. If your export folders can't be read by others, add `user: "<your uid>:<your gid>"` to the service in `docker-compose.yml`; the `chatlens-data` volume must then be writable by that user too.
 - **Updating.** `git pull`, then `docker compose up -d --build`. The library stays in its volume.
 - **Backing up.** The library is the `/data` volume, whole: `chatlens.db` and `media/`. Stop the container before copying it.
