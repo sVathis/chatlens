@@ -105,20 +105,25 @@ export function mergeConversation(
   const sameReactions = (id: string) =>
     JSON.stringify(old?.reactions?.[id] ?? null) === JSON.stringify(incoming.reactions?.[id] ?? null);
 
-  const taken = incoming.messages.map((message): ViberMsg => {
+  // The archive's own messages that stay as they are: the ones the export lacks, and the
+  // ones it has another message in place of
+  const retained = [...kept];
+
+  const taken = incoming.messages.flatMap((message): ViberMsg[] => {
     const before = oldById.get(message.id);
     if (!before) {
       added++;
-      return message;
+      return [message];
     }
 
     // The same ID with another time may be another message altogether (a few are let
-    // through before the whole merge is refused). The archive's is kept as it is: what
-    // the export has under that ID is not written over it
+    // through before the whole merge is refused). The archive's is kept as it is, where
+    // its own time puts it: what the export has under that ID is not written over it
     if (Math.abs(before.timestamp - message.timestamp) > TIMESTAMP_TOLERANCE_MS) {
       conflicting.push(message.id);
       protectedMedia.push(...mediaKeysOf(before));
-      return before;
+      retained.push(before);
+      return [];
     }
 
     let merged = message;
@@ -144,19 +149,19 @@ export function mergeConversation(
     // A reaction given or taken back changes what is shown under the message too
     if (JSON.stringify(merged) === JSON.stringify(before) && sameReactions(message.id)) unchanged++;
     else updated++;
-    return merged;
+    return [merged];
   });
 
-  // Both lists are newest first: the newer export's order is kept as it is, and each kept
-  // message goes where its time puts it. (A conflicting message sits where the export has
-  // its ID; the next import that agrees with the archive puts it right.)
+  // Both lists are newest first: the newer export's order is kept as it is, and each
+  // message that stays as the archive has it goes where its own time puts it
+  retained.sort((a, b) => (isNewer(a, b) ? -1 : isNewer(b, a) ? 1 : 0));
   const messages: ViberMsg[] = [];
   let next = 0;
   for (const message of taken) {
-    while (next < kept.length && isNewer(kept[next], message)) messages.push(kept[next++]);
+    while (next < retained.length && isNewer(retained[next], message)) messages.push(retained[next++]);
     messages.push(message);
   }
-  messages.push(...kept.slice(next));
+  messages.push(...retained.slice(next));
 
   // Reactions as the newer export has them; a message kept as the archive has it keeps
   // the ones it had

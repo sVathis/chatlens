@@ -246,6 +246,31 @@ describe("merging a conversation", () => {
     expect(ids(merged.messages).sort()).toEqual(["1", "2", "3"]);
   });
 
+  it("keeps a message it leaves alone where its own time puts it, not where the export has its number", () => {
+    const old = list(message(1), message(2), message(3), message(4), message(5));
+    // The export has another message under number 2, sent after everything else
+    const incoming = list(message(1), message(2, 900, { text: "another message" }), message(3), message(4), message(5), message(6));
+
+    const merged = mergeConversation({ messages: old }, { messages: incoming });
+
+    expect(ids(merged.messages)).toEqual(["6", "5", "4", "3", "2", "1"]);
+    const times = merged.messages.map((m) => m.timestamp);
+    expect(times).toEqual([...times].sort((a, b) => b - a));
+    expect(merged.messages.find((m) => m.id === "2")!.text).toBe("message 2");
+  });
+
+  it("orders what it keeps among itself, the missing and the left-alone together", () => {
+    const old = list(message(1), message(2), message(3), message(4));
+    // 1 and 3 are gone from the export; 2 and 4 are other messages there
+    const incoming = list(message(2, 800), message(4, 900), message(5));
+
+    const merged = mergeConversation({ messages: old }, { messages: incoming });
+
+    expect(ids(merged.messages)).toEqual(["5", "4", "3", "2", "1"]);
+    expect(merged.missing.sort()).toEqual(["1", "3"]);
+    expect(merged.conflicting.sort()).toEqual(["2", "4"]);
+  });
+
   it("takes a message whose time moved within the tolerance as the same message", () => {
     const moved = { ...message(1), timestamp: message(1).timestamp + TIMESTAMP_TOLERANCE_MS, text: "edited" };
     const merged = mergeConversation({ messages: list(message(1)) }, { messages: [moved] });

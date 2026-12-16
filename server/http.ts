@@ -1,4 +1,5 @@
 import { existsSync, statSync } from "node:fs";
+import { isIP } from "node:net";
 import { hostname } from "node:os";
 import { resolve, sep } from "node:path";
 import { ImportError, previewImport, runImport } from "./importer";
@@ -41,9 +42,11 @@ export interface ServerOptions {
 export function isKnownHost(host: string, allowed: string[]): boolean {
   if (allowed.includes("*")) return true;
   // Without the port; an IPv6 address comes in brackets
-  const name = (host.startsWith("[") ? host.slice(0, host.indexOf("]") + 1) : host.split(":")[0]).toLowerCase();
-  if (name === "localhost" || name.startsWith("[")) return true;
-  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(name)) return true;
+  const bracketed = /^\[([^\]]*)\](?::\d+)?$/.exec(host);
+  const name = (bracketed ? bracketed[1] : host.split(":")[0]).toLowerCase();
+  if (name === "localhost") return true;
+  // An address proper, not something written to look like one
+  if (bracketed ? isIP(name) === 6 : isIP(name) === 4) return true;
   const own = hostname().toLowerCase();
   if (own && (name === own || name === `${own}.local`)) return true;
   return allowed.some((entry) => entry.trim().toLowerCase() === name);

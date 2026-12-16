@@ -6,7 +6,7 @@ import { CONVERSATION_ID, OWNER_ID, createSyntheticExport } from "../../src/__te
 import viberSample from "../../src/__tests__/fixtures/viberSample.json";
 import type { ViberExport, ViberMessage, ViberMsg } from "../../src/sources/viber/types";
 import type { ImportPreview, ImportResult, LibraryOverview } from "../../src/storage/types";
-import { createHandler, WRITE_HEADER } from "../http";
+import { createHandler, isKnownHost, WRITE_HEADER } from "../http";
 import { ImportError, previewImport, runImport } from "../importer";
 import {
   describeArchives,
@@ -45,6 +45,9 @@ afterEach(() => {
   rmSync(dataDir, { recursive: true, force: true });
   rmSync(sourceDir, { recursive: true, force: true });
 });
+
+/** The file by which the library knows a media folder for one it made itself. */
+const OWNER_FILE = ".chatlens-media";
 
 function write(file: string, contents: string | Uint8Array) {
   mkdirSync(dirname(file), { recursive: true });
@@ -131,7 +134,7 @@ function stored(archiveId: string, conversationId: string) {
 const mediaBytes = (archiveId: string, key: string) =>
   readFileSync(findMedia(library, Number(archiveId), key)!.file, "utf8");
 
-const run = (source: string, path: string, options?: { separate?: boolean }) =>
+const run = (source: string, path: string, options?: { separate?: boolean; token?: string }) =>
   runImport(library, roots, source, path, options);
 const preview = (source: string, path: string) => previewImport(library, roots, source, path);
 
@@ -515,7 +518,7 @@ describe("importing a Viber export", () => {
     const rows = (library.db.query("SELECT path FROM media WHERE archive_id = ?").all(Number(archive.id)) as { path: string }[]).map(
       (row) => row.path.split("/")[1],
     );
-    expect(readdirSync(join(dataDir, "media", archive.id)).sort()).toEqual(rows.sort());
+    expect(readdirSync(join(dataDir, "media", archive.id)).filter((name) => name !== OWNER_FILE).sort()).toEqual(rows.sort());
   });
 
   it("refuses to merge an export whose IDs name other messages, and can store it apart", async () => {
@@ -657,6 +660,7 @@ describe("an import that fails", () => {
          VALUES ('skype', 'x', 'Half', '', '', '', 'importing') RETURNING id`,
       )
       .get() as { id: number };
+    write(join(dataDir, "media", String(id), OWNER_FILE), `${library.id}\n`);
     write(join(dataDir, "media", String(id), "000000.png"), TINY_PNG);
     expect(listArchives(library).map((a) => a.id)).toEqual([archive.id]);
     library.close();
@@ -1395,5 +1399,247 @@ describe("a change that is made but can't be tidied up after", () => {
     library = openLibrary(dataDir);
     expect(existsSync(old)).toBe(false);
     expect(mediaBytes(archive.id, CLIP_THUMB)).toBe("a sharper thumbnail");
+  });
+});
+
+describe("folders the library didn't make", () => {
+  it("survive a failed import that wanted their number, and the next time the library opens", async () => {
+    writeSkype("first", { media: { "0-abc.1.png": TINY_PNG } });
+    const first = await run("skype", "first");
+    // Restored from a backup, or left by something else: where the next archive would go
+    const next = String(Number(first.archive.id) + 1);
+    write(join(dataDir, "media", next, "sentinel.txt"), "from a backup");
+    writeSkype("second", { exportDate: "2025-01-01T00:00:00.000Z", media: { "0-def.1.png": TINY_PNG } });
+
+    await expect(run("skype", "second")).rejects.toThrow();
+    // The number has been given out by now, though no archive ever had the folder
+    expect(readFileSync(join(dataDir, "media", next, "sentinel.txt"), "utf8")).toBe("from a backup");
+
+    library.close();
+    library = openLibrary(dataDir);
+    expect(readFileSync(join(dataDir, "media", next, "sentinel.txt"), "utf8")).toBe("from a backup");
+    expect(readdirSync(join(dataDir, "media", next))).toEqual(["sentinel.txt"]);
+
+    // And again after more imports and another restart
+    const later = await run("skype", "second");
+    expect(later.action).toBe("new");
+    library.close();
+    library = openLibrary(dataDir);
+    expect(readFileSync(join(dataDir, "media", next, "sentinel.txt"), "utf8")).toBe("from a backup");
+    expect(mediaBytes(later.archive.id, "0-def.1.png").length).toBeGreaterThan(0);
+  });
+
+  it("are not taken for the library's own because another library marked them", async () => {
+    writeSkype("first");
+    const first = await run("skype", "first");
+    const foreign = join(dataDir, "media", String(Number(first.archive.id) + 5));
+    write(join(foreign, OWNER_FILE), "some-other-library\n");
+    write(join(foreign, "000000.png"), "another library's file");
+    // Removing an archive whose folder isn't the library's leaves the folder be
+    const taken = join(dataDir, "media", first.archive.id);
+    write(join(taken, "sentinel.txt"), "not the library's");
+
+    removeArchive(library, Number(first.archive.id));
+    library.close();
+    library = openLibrary(dataDir);
+
+    expect(readFileSync(join(foreign, "000000.png"), "utf8")).toBe("another library's file");
+    expect(readFileSync(join(taken, "sentinel.txt"), "utf8")).toBe("not the library's");
+  });
+
+  it("are not written into by a merge", async () => {
+    writeViber("first", viberData());
+    const { archive } = await run("viber", "first");
+    // The archive had no media, and something else sits where its folder would go
+    write(join(dataDir, "media", archive.id, "sentinel.txt"), "not the library's");
+    writeViber("second", viberData(), viberMedia());
+    const before = libraryState();
+
+    await expect(run("viber", "second")).rejects.toThrow(/was not made by this library/);
+
+    expect(libraryState()).toEqual(before);
+    expect(readdirSync(join(dataDir, "media", archive.id))).toEqual(["sentinel.txt"]);
+  });
+
+  it("keep the mark of the library's own folders out of what it serves and tidies", async () => {
+    writeViber("first", viberData(), viberMedia());
+    const { archive } = await run("viber", "first");
+    const dir = join(dataDir, "media", archive.id);
+    expect(readFileSync(join(dir, OWNER_FILE), "utf8").trim()).toBe(library.id);
+
+    library.close();
+    library = openLibrary(dataDir);
+
+    expect(existsSync(join(dir, OWNER_FILE))).toBe(true);
+    expect(readArchive(library, Number(archive.id))!.mediaKeys).not.toContain(OWNER_FILE);
+    expect(findMedia(library, Number(archive.id), OWNER_FILE)).toBeNull();
+  });
+});
+
+describe("what a preview's token stands for", () => {
+  const tokenOf = async (source: string, path: string) => (await preview(source, path)).token;
+
+  it("is the same for the same export against the same library, and nothing else", async () => {
+    writeViber("first", viberData(), viberMedia());
+    const first = await tokenOf("viber", "first");
+    expect(await tokenOf("viber", "first")).toBe(first);
+
+    // The same bytes written again: the same export
+    writeViber("first", viberData());
+    expect(await tokenOf("viber", "first")).toBe(first);
+  });
+
+  it("changes when only an attachment was added, removed or replaced", async () => {
+    writeViber("first", viberData(), viberMedia());
+    const planned = await preview("viber", "first");
+    const dir = join(roots.viber!, "first");
+    const changes: [string, () => void][] = [
+      ["a file added", () => write(join(dir, "media", "Alice Example", "extra.jpg"), "extra")],
+      ["a file removed", () => rmSync(join(dir, STICKER))],
+      // The same size, other contents, written later
+      ["a file replaced", () => write(join(dir, PHOTO), "PHOTO-BYTES")],
+    ];
+
+    for (const [what, change] of changes) {
+      await Bun.sleep(5);
+      change();
+      const now = await preview("viber", "first");
+      expect(`${what}: ${now.token === planned.token}`).toBe(`${what}: false`);
+      await expect(run("viber", "first", { token: planned.token })).rejects.toThrow(/changed since this import was previewed/);
+      // Put back as it was for the next one
+      rmSync(dir, { recursive: true, force: true });
+      writeViber("first", viberData(), viberMedia());
+    }
+    expect(listArchives(library)).toEqual([]);
+  });
+
+  it("changes when the export's file says something else at the same size", async () => {
+    writeViber("first", viberData());
+    const planned = await preview("viber", "first");
+    const other = viberData();
+    messageOf(other, 101).text = "Hello THERE\nsecond line";
+    writeViber("first", other);
+    expect(statSync(join(roots.viber!, "first", "viber_export.json")).size).toBe(
+      Buffer.byteLength(JSON.stringify(viberData())),
+    );
+
+    await expect(run("viber", "first", { token: planned.token })).rejects.toThrow(/changed since this import was previewed/);
+  });
+
+  it("describes the archive as it was when the counts were worked out, not as an import left it meanwhile", async () => {
+    writeViber("first", viberData(), viberMedia());
+    const edited = viberData();
+    messageOf(edited, 101).text = "edited";
+    writeViber("second", edited, viberMedia());
+    const more = viberData();
+    directChat(more).messages.push({ id: 999, timestamp: 1700009990000, authorId: 2, outgoing: false, kind: "text", text: "later" });
+    writeViber("third", more, viberMedia());
+    const { archive } = await run("viber", "first");
+
+    // A preview is being worked out (it hashes the media it compares) when another
+    // browser's import is asked for
+    const previewing = preview("viber", "second");
+    const importing = run("viber", "third");
+    const [planned] = await Promise.all([previewing, importing]);
+
+    // What it shows is the archive before that import: one edit, nothing kept as missing
+    expect(planned).toMatchObject({ action: "merge", counts: { added: 0, updated: 1, keptMissing: 0 } });
+    // And its token is of that same archive, so it can no longer be confirmed
+    await expect(run("viber", "second", { token: planned.token })).rejects.toThrow(/changed since this import was previewed/);
+    expect(stored(archive.id, DIRECT).find((m) => m.id === "101")!.body.text).not.toBe("edited");
+
+    // A preview asked for now sees the archive as the import left it
+    const fresh = await preview("viber", "second");
+    expect(fresh.counts).toMatchObject({ updated: 1, keptMissing: 1 });
+    expect((await run("viber", "second", { token: fresh.token })).action).toBe("merge");
+  });
+
+  it("is worked out in turn: a preview asked for during an import sees the import's result", async () => {
+    writeViber("first", viberData());
+    writeViber("second", viberData());
+
+    const importing = run("viber", "first");
+    const planned = await preview("viber", "second");
+    await importing;
+
+    // Not "new", as it would have been against the library the import started from
+    expect(planned.action).toBe("merge");
+    expect((await run("viber", "second", { token: planned.token })).action).toBe("merge");
+  });
+});
+
+describe("a message the newer export has another message in place of, again", () => {
+  /** A chat long enough that one disagreement doesn't refuse the merge. */
+  function longChat() {
+    const data = viberData();
+    const many: ViberMessage[] = Array.from({ length: 150 }, (_, i) => ({
+      id: 5000 + i,
+      timestamp: 1700100000000 + i * 60000,
+      authorId: 2,
+      outgoing: false,
+      kind: "text",
+      text: `filler ${i}`,
+    }));
+    directChat(data).messages.push(...many);
+    return data;
+  }
+
+  it("stays where its own time puts it, not where the export has its number", async () => {
+    writeViber("first", longChat());
+    const newer = longChat();
+    // 103 is, in this export, a message sent much later
+    messageOf(newer, 103).timestamp = 1700100000000 + 75 * 60000 + 1;
+    directChat(newer).messages.sort((a, b) => a.timestamp - b.timestamp);
+    writeViber("second", newer);
+    const { archive } = await run("viber", "first");
+    const before = stored(archive.id, DIRECT).map((m) => m.id);
+
+    const result = await run("viber", "second");
+
+    expect(result.counts!.conflicting).toBe(1);
+    // The order the archive had, which is the order of the messages' own times
+    expect(stored(archive.id, DIRECT).map((m) => m.id)).toEqual(before);
+    const times = stored(archive.id, DIRECT).map((m) => m.body.timestamp);
+    expect(times).toEqual([...times].sort((a, b) => b - a));
+  });
+
+  it("keeps the note that it was missing: what came back under its number isn't it", async () => {
+    writeViber("first", longChat());
+    const without = longChat();
+    directChat(without).messages = directChat(without).messages.filter((m) => m.id !== 103);
+    writeViber("second", without);
+    const reused = longChat();
+    Object.assign(messageOf(reused, 103), { timestamp: 1700100000000 + 75 * 60000 + 1, text: "another message under an old number" });
+    directChat(reused).messages.sort((a, b) => a.timestamp - b.timestamp);
+    writeViber("third", reused);
+    const { archive } = await run("viber", "first");
+    await run("viber", "second");
+    const noted = stored(archive.id, DIRECT).find((m) => m.id === "103")!;
+    expect(noted.missingSince).not.toBeNull();
+
+    await run("viber", "third");
+
+    const after = stored(archive.id, DIRECT).find((m) => m.id === "103")!;
+    expect(after.missingSince).toBe(noted.missingSince);
+    expect(after.body).toEqual(noted.body);
+
+    // The real message coming back is what clears the note
+    writeViber("fourth", longChat());
+    await run("viber", "fourth");
+    expect(stored(archive.id, DIRECT).find((m) => m.id === "103")!.missingSince).toBeNull();
+  });
+});
+
+describe("names the server answers to", () => {
+  it("takes only real addresses for addresses", () => {
+    for (const host of ["127.0.0.1", "192.168.1.20:4180", "[::1]", "[::1]:4180", "[fe80::1]:4180", "[2001:db8::1]"]) {
+      expect(`${host}: ${isKnownHost(host, [])}`).toBe(`${host}: true`);
+    }
+    // Written to look like addresses, or like nothing at all
+    for (const host of ["999.1.1.1", "1.2.3", "1.2.3.4.5", "[evil.example]", "[evil.example]:4180", "[]", "[::1]evil.example", "127.0.0.1.evil.example", "evil.example", ""]) {
+      expect(`${host}: ${isKnownHost(host, [])}`).toBe(`${host}: false`);
+    }
+    expect(isKnownHost("localhost:4180", [])).toBe(true);
+    expect(isKnownHost("evil.example", [" Evil.Example "])).toBe(true);
   });
 });

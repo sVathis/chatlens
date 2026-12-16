@@ -108,6 +108,12 @@ const MIGRATIONS: string[] = [
   -- NULL for a file stored before this was kept: it is worked out when first needed.
   ALTER TABLE media ADD COLUMN sha256 TEXT;
 
+  -- What the library knows about itself: its own ID, which marks the folders it makes
+  CREATE TABLE settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  ) WITHOUT ROWID;
+
   -- Finding the archives that have a message (a link's target)
   CREATE INDEX messages_by_id ON messages (conversation_id, id);
   `,

@@ -317,9 +317,11 @@ Pressing **Import** first shows what would happen, and nothing is written until 
 
 An import is all or nothing: if it fails, the library is as it was. The exports in the source folders are never changed, and nothing in them is reached through a symbolic link. Two imports asked for at once run one after the other.
 
-What you confirm is what runs. If the export or the library changes between the preview and your confirmation (another browser imported or removed something, the export was replaced), the import is refused and you are asked to look at the preview again.
+What you confirm is what runs. If the export or the library changes between the preview and your confirmation (another browser imported or removed something, the export's file was replaced, a media file was added, removed or rewritten), the import is refused and you are asked to look at the preview again. A media file is told by its name, size and time of writing; its bytes are not read for this.
 
-If the server stops in the middle of an import, the library is as it was before it, and the files that import had copied are cleared away the next time the server starts.
+If the server stops in the middle of an import, the library is as it was before it, and the files that import had copied are cleared away the next time the server starts. That tidying only ever looks inside media folders the library made itself, which it marks with a `.chatlens-media` file holding the library's own ID. Any other folder under `media/` is left exactly as it is, whatever it is called.
+
+**Run one server per data folder.** Imports and removals are kept in order by the server process, and a starting server tidies the media folder on the assumption that no other server is using it. Two servers on the same `CHATLENS_DATA` could remove each other's files.
 
 **Remove** on an archive asks first, then deletes its messages and media from the library. The export it came from is not touched, and pictures chosen for contacts are kept.
 

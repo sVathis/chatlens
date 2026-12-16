@@ -263,8 +263,10 @@ describe("media", () => {
     const { id } = await store(library, skypeExport(5), "Skype", keys.map((key) => ({ key, file })));
 
     const archiveDir = join(dataDir, "media", id);
-    expect(readdirSync(archiveDir)).toHaveLength(keys.length);
-    for (const name of readdirSync(archiveDir)) expect(name).toMatch(/^[0-9a-z]{6}(\.[a-z0-9]{1,8})?$/);
+    // Beside the file that says the folder is the library's own
+    const stored = readdirSync(archiveDir).filter((name) => name !== ".chatlens-media");
+    expect(stored).toHaveLength(keys.length);
+    for (const name of stored) expect(name).toMatch(/^[0-9a-z]{6}(\.[a-z0-9]{1,8})?$/);
     // Nothing was written anywhere else
     expect(readdirSync(join(dataDir, "media"))).toEqual([id]);
     expect(readdirSync(dataDir).filter((n) => n !== "media" && !n.startsWith("chatlens.db"))).toEqual([]);

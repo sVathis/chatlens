@@ -1,5 +1,6 @@
 import type { Database } from "bun:sqlite";
-import { constants, mkdirSync, readdirSync, rmSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { constants, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { copyFile, stat } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import type { ChatConversation, ChatExport, ChatPerson } from "../src/model/chat";
@@ -15,6 +16,8 @@ import { openDatabase } from "./db";
 
 /** The library on disk: the database, and the media folder beside it. */
 export interface Library {
+  /** This library's own ID, made once and kept in its database. */
+  id: string;
   db: Database;
   mediaDir: string;
   /**
@@ -35,8 +38,15 @@ export function openLibrary(dataDir: string): Library {
   // clear it and the media copied for it away
   db.query("DELETE FROM archives WHERE state = 'importing'").run();
 
+  // What this library signs the folders it makes with (see OWNER_FILE)
+  db.query("INSERT OR IGNORE INTO settings (key, value) VALUES ('library_id', ?)").run(randomUUID());
+  const { value: id } = db.query("SELECT value FROM settings WHERE key = 'library_id'").get() as {
+    value: string;
+  };
+
   let last: Promise<unknown> = Promise.resolve();
   const library: Library = {
+    id,
     db,
     mediaDir,
     exclusive: (work) => {
@@ -162,18 +172,56 @@ export function discard(path: string): void {
 }
 
 /**
+ * The file that says a media folder is this library's own. It is written when the library
+ * makes the folder, and holds the library's ID. Nothing else gives the library the right
+ * to remove from a folder: not the folder's name, and not that an archive of that number
+ * once existed or was once reserved. A folder that was already there when an import
+ * wanted its number (left by something else, or restored from a backup) has no such file,
+ * and is never touched.
+ */
+const OWNER_FILE = ".chatlens-media";
+
+/** Whether the library made this folder itself. */
+export function ownsMediaDir(library: Library, dir: string): boolean {
+  try {
+    return readFileSync(join(dir, OWNER_FILE), "utf8").trim() === library.id;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Makes an archive's media folder, and marks it as the library's. Fails if a folder is
+ * already there: that one isn't this archive's, so it is neither written into nor marked.
+ */
+export function createMediaDir(library: Library, archiveId: number): string {
+  const dir = join(library.mediaDir, String(archiveId));
+  mkdirSync(dir);
+  writeFileSync(join(dir, OWNER_FILE), `${library.id}\n`);
+  return dir;
+}
+
+/** An archive's media folder, made if it has none. One the library didn't make is refused. */
+export function ensureMediaDir(library: Library, archiveId: number): string {
+  const dir = join(library.mediaDir, String(archiveId));
+  if (!existsSync(dir)) return createMediaDir(library, archiveId);
+  if (!ownsMediaDir(library, dir)) {
+    throw new Error(`The media folder ${dir} was not made by this library; nothing is written into it.`);
+  }
+  return dir;
+}
+
+/**
  * Clears the media folder of what no row accounts for: files copied for an import that
  * never finished, files a merge replaced, the folder of an archive that was removed.
- * Only what the library itself can have made is touched:
- * - in an archive's folder, a file that no media row points at;
- * - a folder numbered like an archive this database once had, and has no more.
- * A file a row points at is never removed, and neither is anything else found there.
+ * Only folders the library made itself (see OWNER_FILE) are looked into:
+ * - one whose archive is gone is removed;
+ * - in an archive's, a file that no media row points at is removed.
+ * A file a row points at is never removed, and neither is anything in a folder the
+ * library didn't make, whatever its name.
  */
 export function tidyMedia(library: Library): void {
   const { db, mediaDir } = library;
-  const { seq } = (db.query("SELECT seq FROM sqlite_sequence WHERE name = 'archives'").get() ?? { seq: 0 }) as {
-    seq: number;
-  };
   const archives = new Set(
     (db.query("SELECT id FROM archives").all() as { id: number }[]).map((row) => row.id),
   );
@@ -183,14 +231,16 @@ export function tidyMedia(library: Library): void {
     if (!entry.isDirectory() || !/^[1-9][0-9]*$/.test(entry.name)) continue;
     const id = Number(entry.name);
     const dir = join(mediaDir, entry.name);
+    if (!ownsMediaDir(library, dir)) continue;
     if (!archives.has(id)) {
-      // A number this database never gave out is not its folder to remove
-      if (id <= seq) discard(dir);
+      discard(dir);
       continue;
     }
     const referenced = new Set((paths.all(id) as { path: string }[]).map((row) => row.path));
     for (const file of readdirSync(dir, { withFileTypes: true })) {
-      if (file.isFile() && !referenced.has(`${id}/${file.name}`)) discard(join(dir, file.name));
+      if (file.isFile() && file.name !== OWNER_FILE && !referenced.has(`${id}/${file.name}`)) {
+        discard(join(dir, file.name));
+      }
     }
   }
 }
@@ -298,7 +348,7 @@ export function recordImport(
  * left as they were. The files in `media` are only read.
  */
 export async function storeArchive(library: Library, input: ArchiveToStore): Promise<ArchiveSummary> {
-  const { db, mediaDir } = library;
+  const { db } = library;
   const { data } = input;
   const media = input.media ?? [];
   const now = new Date().toISOString();
@@ -315,12 +365,10 @@ export async function storeArchive(library: Library, input: ArchiveToStore): Pro
   try {
     const copied: CopiedMedia[] = [];
     if (media.length > 0) {
-      const targetDir = join(mediaDir, String(archiveId));
-      // Fails if the folder is already there (left by an interrupted run, or restored
-      // from a backup): that one isn't this archive's, so it is not written into
-      mkdirSync(targetDir);
-      // Only now is it ours to remove, should anything below fail
-      archiveDir = targetDir;
+      // Fails if the folder is already there (left by something else, or restored from a
+      // backup): that one isn't this archive's, so it is not written into. Only once it
+      // is made is it ours to remove, should anything below fail
+      archiveDir = createMediaDir(library, archiveId);
       await copyMedia(library, archiveId, media, "", copied);
     }
 
@@ -361,7 +409,8 @@ export function removeArchive(library: Library, archiveId: number): boolean {
     .run(archiveId);
   if (changes === 0) return false;
   // The archive is gone whatever becomes of its folder
-  discard(join(library.mediaDir, String(archiveId)));
+  const dir = join(library.mediaDir, String(archiveId));
+  if (ownsMediaDir(library, dir)) discard(dir);
   return true;
 }
 

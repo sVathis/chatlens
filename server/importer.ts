@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { lstatSync, mkdirSync, readdirSync } from "node:fs";
+import { lstatSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import type { ChatConversation, ChatExport, Reaction } from "../src/model/chat";
 import { getSource } from "../src/sources";
@@ -20,6 +20,7 @@ import {
 import type { ViberExport, ViberMsg } from "../src/sources/viber/types";
 import type { ImportPreview, ImportRefusal, ImportResult } from "../src/storage/types";
 import {
+  ensureMediaDir,
   copyMedia,
   discard,
   hashFile,
@@ -51,7 +52,7 @@ interface LoadedExport {
   source: "skype" | "viber";
   /** Its folder, from the source folder. */
   path: string;
-  /** Its file's size and time when it was read: a changed export is another version. */
+  /** What it held when it was read (see fingerprint): a changed export is another version. */
   version: string;
   data: Omit<ChatExport, "mediaFiles">;
   media: MediaToStore[];
@@ -85,9 +86,13 @@ function filesUnder(dir: string, prefix = ""): { relative: string; file: string 
   return found;
 }
 
-async function readJson(file: string): Promise<unknown> {
+const sha256 = (text: string) => new Bun.CryptoHasher("sha256").update(text).digest("hex");
+
+/** The export's file, parsed, and the hash of exactly the text that was parsed. */
+async function readJson(file: string): Promise<{ parsed: unknown; hash: string }> {
+  const text = await Bun.file(file).text();
   try {
-    return JSON.parse(await Bun.file(file).text());
+    return { parsed: JSON.parse(text), hash: sha256(text) };
   } catch (error) {
     throw new ImportError(
       `The export's file couldn't be read as JSON (${error instanceof Error ? error.message : "unknown error"}).`,
@@ -95,10 +100,26 @@ async function readJson(file: string): Promise<unknown> {
   }
 }
 
+/**
+ * What identifies one version of an export: what its file says, and which media files it
+ * has. A media file is told by its key, size and time of writing, so that one added,
+ * removed or replaced shows; its bytes are not read for this (an export can hold
+ * gigabytes, and this is worked out for every preview and again for every import).
+ */
+function fingerprint(jsonHash: string, media: MediaToStore[]): string {
+  const manifest = media
+    .map(({ key, file }) => {
+      const stat = lstatSync(file);
+      return `${key}\n${stat.size}\n${stat.mtimeMs}`;
+    })
+    .sort();
+  return sha256(JSON.stringify([jsonHash, manifest]));
+}
+
 const day = (iso: string) => (/^\d{4}-\d{2}-\d{2}/.test(iso) ? iso.slice(0, 10) : "");
 
-async function loadSkype(dir: string): Promise<Omit<LoadedExport, "path" | "version">> {
-  const parsed = await readJson(join(dir, "messages.json"));
+async function loadSkype(dir: string): Promise<Omit<LoadedExport, "path">> {
+  const { parsed, hash } = await readJson(join(dir, "messages.json"));
   if (!isSkypeJson(parsed)) throw new ImportError("messages.json is not a Skype export.");
   const raw = normalizeSkypeExport(parsed);
   const data = skypeToChatExport(raw);
@@ -111,6 +132,7 @@ async function loadSkype(dir: string): Promise<Omit<LoadedExport, "path" | "vers
   const who = cleanDisplayName(raw.userId) ?? raw.userId;
   return {
     source: "skype",
+    version: fingerprint(hash, media),
     data,
     media,
     accountKey: raw.userId || null,
@@ -119,8 +141,8 @@ async function loadSkype(dir: string): Promise<Omit<LoadedExport, "path" | "vers
   };
 }
 
-async function loadViber(dir: string): Promise<Omit<LoadedExport, "path" | "version">> {
-  const parsed = await readJson(join(dir, "viber_export.json"));
+async function loadViber(dir: string): Promise<Omit<LoadedExport, "path">> {
+  const { parsed, hash } = await readJson(join(dir, "viber_export.json"));
   if (!isViberJson(parsed)) throw new ImportError("viber_export.json is not a ViberPC-Export file.");
   const raw = parsed as ViberExport;
   let data: ChatExport;
@@ -140,6 +162,7 @@ async function loadViber(dir: string): Promise<Omit<LoadedExport, "path" | "vers
   const who = raw.self?.name?.trim() || number || "unknown account";
   return {
     source: "viber",
+    version: fingerprint(hash, media),
     data,
     media,
     accountKey: number ?? null,
@@ -151,10 +174,8 @@ async function loadViber(dir: string): Promise<Omit<LoadedExport, "path" | "vers
 async function load(roots: SourceRoots, source: string, path: string): Promise<LoadedExport> {
   const found = resolveExport(roots, source, path);
   if (!found) throw new ImportError("There is no such export in the source folder.", 404);
-  // Taken before the file is read: if it is written meanwhile, this is the older version
-  const marker = lstatSync(join(found.dir, found.marker));
   const loaded = found.source === "skype" ? await loadSkype(found.dir) : await loadViber(found.dir);
-  return { ...loaded, path, version: `${marker.size}:${marker.mtimeMs}` };
+  return { ...loaded, path };
 }
 
 const messageCount = (data: Pick<ChatExport, "conversations">) =>
@@ -370,8 +391,21 @@ function tokenFor(library: Library, loaded: LoadedExport, decision: Decision): s
     .digest("hex");
 }
 
-/** Says what importing an export would do. Nothing is written. */
-export async function previewImport(
+/**
+ * Says what importing an export would do. Nothing is written. It takes its turn among the
+ * changes to the library, so no import can land while it is being worked out: its counts
+ * and its token describe one and the same state of the archive.
+ */
+export function previewImport(
+  library: Library,
+  roots: SourceRoots,
+  source: string,
+  path: string,
+): Promise<ImportPreview> {
+  return library.exclusive(() => describeImport(library, roots, source, path));
+}
+
+async function describeImport(
   library: Library,
   roots: SourceRoots,
   source: string,
@@ -423,7 +457,8 @@ async function applyMerge(library: Library, loaded: LoadedExport, plan: MergePla
 
   try {
     if (plan.mediaToCopy.length > 0) {
-      mkdirSync(join(mediaDir, String(archiveId)), { recursive: true });
+      // The archive's own folder, made now if it had no media before
+      ensureMediaDir(library, archiveId);
       // Names no other attempt has: one that died half-way can't be in this one's way
       const attempt = randomUUID().replaceAll("-", "").slice(0, 12);
       await copyMedia(library, archiveId, plan.mediaToCopy, `m${attempt}-`, copied);
@@ -443,9 +478,15 @@ async function applyMerge(library: Library, loaded: LoadedExport, plan: MergePla
         const merged = plan.merged.get(conversation.id)!;
         const before = plan.stored.get(conversation.id);
         const missing = new Set(merged.missing);
-        // A message found gone before keeps the import that first found it so
+        const conflicting = new Set(merged.conflicting);
+        // A message found gone before keeps the import that first found it so. One the
+        // export has another message in place of hasn't come back either: its note stays
         const missingSince = (id: string) =>
-          missing.has(id) ? (before?.missingSince.get(id) ?? importId) : null;
+          missing.has(id)
+            ? (before?.missingSince.get(id) ?? importId)
+            : conflicting.has(id)
+              ? (before?.missingSince.get(id) ?? null)
+              : null;
         const whole: ChatConversation = {
           ...conversation,
           messages: merged.messages,
