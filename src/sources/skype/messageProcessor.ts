@@ -1,4 +1,5 @@
 import DOMPurify from "dompurify";
+import type { MediaFiles } from "../../model/chat";
 import type { ProcessedMessage } from "../../types/messages";
 import type { Message, TranslationContent } from "./types";
 import { extractMediaId } from "./mediaUtils";
@@ -21,7 +22,7 @@ import {
 interface MessageProcessorContext {
   userId: string;
   swapRoles: boolean;
-  mediaFiles?: Map<string, File>;
+  mediaFiles?: MediaFiles;
   skipIds: Set<string>;
   /** Every message of the conversation by ID, so a quote only points at one that is there. */
   messagesById: Map<string, Message>;
@@ -450,7 +451,7 @@ export function processMessages(
   messages: Message[],
   userId: string,
   swapRoles = false,
-  mediaFiles?: Map<string, File>,
+  mediaFiles?: MediaFiles,
   maxMessages?: number,
 ): ProcessedMessage[] {
   const startTime = performance.now();

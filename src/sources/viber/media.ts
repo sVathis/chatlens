@@ -1,10 +1,12 @@
 import { IMAGE_EXTS, VIDEO_EXTS } from "../../constants/media";
+import type { MediaFile, MediaFiles } from "../../model/chat";
 import type { MediaMetadata } from "../../types/messages";
+import { openMediaUrl } from "../mediaFiles";
 import type { MediaResolver } from "../types";
 import { mediaKey } from "./load";
 
 /** The file for a media key (its path in the export folder), if the folder had it. */
-function find(mediaId: string, files: Map<string, File>): File | undefined {
+function find(mediaId: string, files: MediaFiles): MediaFile | undefined {
   return files.get(mediaKey(mediaId));
 }
 
@@ -34,7 +36,7 @@ export const viberMedia: MediaResolver = {
 
   async createUrl(mediaId, files) {
     const file = find(mediaId, files);
-    return file ? URL.createObjectURL(file) : null;
+    return file ? openMediaUrl(file) : null;
   },
 
   // Viber's export holds no separate still image for a video
@@ -44,6 +46,6 @@ export const viberMedia: MediaResolver = {
 };
 
 /** Whether the export folder has the file a message's media path names. */
-export function hasMedia(path: string | undefined, files: Map<string, File> | undefined): path is string {
+export function hasMedia(path: string | undefined, files: MediaFiles | undefined): path is string {
   return !!path && !!files && files.has(mediaKey(path));
 }

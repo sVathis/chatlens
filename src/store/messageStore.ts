@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import type { ChatConversation, ChatExport } from "../model/chat";
+import { memoryArchives } from "../storage";
 import type { ProcessedMessage } from "../types/messages";
 import { debugLog } from "../utils/debug";
 import type { DeepLinkTarget } from "../utils/deepLink";
@@ -40,6 +41,8 @@ interface MessageStore {
   conversations: ChatConversation[];
   selectedConversationId: string | null;
   exportData: ChatExport | null;
+  /** The loaded export's ID in the archive store, which is where its media is asked for. */
+  archiveId: string | null;
   swappedRoles: Record<string, boolean>;
   processedMessagesCache: ProcessedMessagesCache;
   /**
@@ -160,6 +163,7 @@ export const useMessageStore = create<MessageStore>((set, get) => ({
   conversations: [],
   selectedConversationId: null,
   exportData: null,
+  archiveId: null,
   swappedRoles: {},
   processedMessagesCache: {},
   requestedDeepLink: null,
@@ -181,7 +185,11 @@ export const useMessageStore = create<MessageStore>((set, get) => ({
     // list keeps out of the way
     const selectedId =
       (filteredConversations.find((c) => !c.emojiOnly) ?? filteredConversations[0])?.id || null;
-    const { requestedDeepLink, navigationRequestCount, navigationError } = get();
+    const { requestedDeepLink, navigationRequestCount, navigationError, archiveId } = get();
+
+    // An uploaded export is held in memory, in place of the one it replaces
+    if (archiveId) memoryArchives.remove(archiveId);
+    const archive = memoryArchives.add(data);
 
     // Complete the link in the URL: opened before any export was loaded, or not
     // found in the previously loaded export
@@ -201,6 +209,7 @@ export const useMessageStore = create<MessageStore>((set, get) => ({
 
     set({
       exportData: data,
+      archiveId: archive.id,
       conversations: filteredConversations,
       selectedConversationId: selectedId,
       processedMessagesCache: {},
@@ -209,8 +218,11 @@ export const useMessageStore = create<MessageStore>((set, get) => ({
   },
 
   unloadExport: () => {
+    const { archiveId } = get();
+    if (archiveId) memoryArchives.remove(archiveId);
     set({
       exportData: null,
+      archiveId: null,
       conversations: [],
       selectedConversationId: null,
       swappedRoles: {},

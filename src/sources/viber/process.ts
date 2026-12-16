@@ -1,3 +1,4 @@
+import type { MediaFiles } from "../../model/chat";
 import type { ProcessedMessage } from "../../types/messages";
 import type { ProcessOptions } from "../types";
 import { mediaKey } from "./load";
@@ -37,7 +38,7 @@ function processMessage(
   message: ViberMsg,
   ownerId: string,
   swapped: boolean,
-  mediaFiles: Map<string, File> | undefined,
+  mediaFiles: MediaFiles | undefined,
 ): ProcessedMessage {
   const isOwner = swapped ? message.from !== ownerId : message.from === ownerId;
   const shown: ProcessedMessage = {
