@@ -20,7 +20,7 @@ import {
   IconPlayerPlayFilled,
 } from "@tabler/icons-react";
 import { useState, useEffect, useCallback, useRef } from "react";
-import { useMessageStore } from "../../store/messageStore";
+import { useMediaFiles } from "../../hooks/useMediaFiles";
 import { useSource } from "../../hooks/useSource";
 import { useLook } from "../../look";
 import type { MediaMetadata, MediaItem } from "../../types/messages";
@@ -40,7 +40,7 @@ function MediaThumbnail({
   thumbnailRef,
   onClick,
 }: MediaThumbnailProps) {
-  const { exportData } = useMessageStore();
+  const mediaFiles = useMediaFiles();
   const { media } = useSource();
   const look = useLook();
   const [thumbnailUrl, setThumbnailUrl] = useState<string | null>(null);
@@ -49,21 +49,21 @@ function MediaThumbnail({
   const urlRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!exportData?.mediaFiles) return;
+    if (!mediaFiles) return;
 
-    const mediaFiles = exportData.mediaFiles;
+    const files = mediaFiles;
     thumbnailLoadedRef.current = false;
 
     async function loadThumbnail() {
       try {
-        const type = await media.getType(mediaId, mediaFiles);
+        const type = await media.getType(mediaId, files);
         setMediaType(type);
 
         let url: string | null = null;
 
         if (type === "video") {
           try {
-            url = await media.createThumbnailUrl(mediaId, mediaFiles);
+            url = await media.createThumbnailUrl(mediaId, files);
           } catch (error) {
             console.error("[MediaViewer] Failed to load video thumbnail:", {
               error,
@@ -74,7 +74,7 @@ function MediaThumbnail({
 
         if (!url) {
           try {
-            url = await media.createUrl(mediaId, mediaFiles);
+            url = await media.createUrl(mediaId, files);
           } catch (error) {
             console.error(
               "[MediaViewer] Failed to load media URL for thumbnail:",
@@ -107,7 +107,7 @@ function MediaThumbnail({
         urlRef.current = null;
       }
     };
-  }, [mediaId, exportData?.mediaFiles, media]);
+  }, [mediaId, mediaFiles, media]);
 
   return (
     <Box
@@ -211,7 +211,7 @@ export function MediaViewer({
   mediaItems = [],
   isLoadingGallery = false,
 }: MediaViewerProps) {
-  const { exportData } = useMessageStore();
+  const mediaFiles = useMediaFiles();
   const { media } = useSource();
   const [mediaUrl, setMediaUrl] = useState<string | null>(
     initialMediaUrl || null,
@@ -273,10 +273,9 @@ export function MediaViewer({
     if (!opened || !mediaId) return;
 
     async function loadMedia() {
-      if (!exportData?.mediaFiles) {
+      if (!mediaFiles) {
         console.error("[MediaViewer] No media files available:", {
           mediaId,
-          hasExportData: !!exportData,
         });
         setError("No media files available");
         setIsLoading(false);
@@ -295,11 +294,11 @@ export function MediaViewer({
             createdUrlRef.current = null;
           }
         } else {
-          const meta = await media.getMetadata(mediaId, exportData.mediaFiles);
+          const meta = await media.getMetadata(mediaId, mediaFiles);
           if (meta) setMetadata(meta);
 
           try {
-            const url = await media.createUrl(mediaId, exportData.mediaFiles);
+            const url = await media.createUrl(mediaId, mediaFiles);
 
             if (url) {
               if (createdUrlRef.current) {
@@ -323,7 +322,7 @@ export function MediaViewer({
         }
 
         try {
-          const type = await media.getType(mediaId, exportData.mediaFiles);
+          const type = await media.getType(mediaId, mediaFiles);
           setMediaType(type);
         } catch (error) {
           console.error("[MediaViewer] Failed to get media type:", {
@@ -335,7 +334,7 @@ export function MediaViewer({
         console.error("[MediaViewer] Failed to load media:", {
           error,
           mediaId,
-          hasMediaFiles: !!exportData?.mediaFiles,
+          hasMediaFiles: !!mediaFiles,
         });
         setError("Failed to load media");
       } finally {
@@ -351,7 +350,7 @@ export function MediaViewer({
         createdUrlRef.current = null;
       }
     };
-  }, [mediaId, opened, exportData, media, initialMediaUrl, initialMetadata]);
+  }, [mediaId, opened, mediaFiles, media, initialMediaUrl, initialMetadata]);
 
   const handleZoomIn = useCallback(() => {
     setZoom((prev) => Math.min(prev + 0.5, 5));

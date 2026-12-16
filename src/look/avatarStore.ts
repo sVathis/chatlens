@@ -1,15 +1,15 @@
 import { useEffect } from "react";
 import { create } from "zustand";
 import { SESSION_AVATAR_PREFIX } from "../model/chat";
+import { getArchiveStore } from "../storage";
 
 /**
  * Pictures the user chose for people, by their ID in the export (a Skype ID such as
  * "8:live:someone"). Exports don't include profile pictures, so these are the only ones
- * ChatLens has. They are kept in this browser's IndexedDB and never leave it.
+ * ChatLens has. Where they are kept is the archive store's business (AvatarBackend):
+ * without a server, this browser's IndexedDB, which they never leave.
  */
 
-const DB_NAME = "chatlens-avatars";
-const STORE = "avatars";
 // Pictures under a session-only key are shown but never stored (see ChatPerson.avatarKey)
 const isSessionOnly = (id: string) => id.startsWith(SESSION_AVATAR_PREFIX);
 
@@ -35,72 +35,6 @@ interface AvatarState {
    * the browser's storage couldn't delete it: it would come back on the next visit.
    */
   removePicture: (id: string) => Promise<boolean>;
-}
-
-function openDb(): Promise<IDBDatabase> | null {
-  if (typeof indexedDB === "undefined") return null;
-  return new Promise((resolve, reject) => {
-    const request = indexedDB.open(DB_NAME, 1);
-    request.onupgradeneeded = () => request.result.createObjectStore(STORE);
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
-  });
-}
-
-/**
- * Runs one request in its own transaction and resolves once the transaction has
- * committed: a request can succeed and its transaction still abort, which would undo it.
- * Resolves to `null` when this browser has no IndexedDB (nothing is stored).
- */
-async function withStore<T>(
-  mode: IDBTransactionMode,
-  run: (store: IDBObjectStore) => IDBRequest<T>,
-): Promise<{ result: T } | null> {
-  const opening = openDb();
-  if (!opening) return null;
-  const db = await opening;
-  try {
-    return await new Promise((resolve, reject) => {
-      const transaction = db.transaction(STORE, mode);
-      const request = run(transaction.objectStore(STORE));
-      let result: T;
-      request.onsuccess = () => {
-        result = request.result;
-      };
-      transaction.oncomplete = () => resolve({ result });
-      transaction.onerror = () => reject(transaction.error ?? request.error);
-      transaction.onabort = () =>
-        reject(transaction.error ?? new DOMException("Transaction aborted", "AbortError"));
-    });
-  } finally {
-    db.close();
-  }
-}
-
-async function readAll(): Promise<Record<string, Blob>> {
-  const opening = openDb();
-  if (!opening) return {};
-  const db = await opening;
-  try {
-    return await new Promise((resolve, reject) => {
-      const result: Record<string, Blob> = {};
-      const transaction = db.transaction(STORE, "readonly");
-      const request = transaction.objectStore(STORE).openCursor();
-      request.onsuccess = () => {
-        const cursor = request.result;
-        if (!cursor) return;
-        if (typeof cursor.key === "string" && cursor.value instanceof Blob) {
-          result[cursor.key] = cursor.value;
-        }
-        cursor.continue();
-      };
-      transaction.oncomplete = () => resolve(result);
-      transaction.onerror = () => reject(transaction.error ?? request.error);
-      transaction.onabort = () => reject(transaction.error);
-    });
-  } finally {
-    db.close();
-  }
 }
 
 /** Whether the browser can decode the file as an image (when it can tell). */
@@ -145,7 +79,7 @@ export const useAvatarStore = create<AvatarState>((set, get) => ({
     set({ loaded: true });
     const before = new Map(versions);
     try {
-      const pictures = await readAll();
+      const pictures = await getArchiveStore().avatars.readAll();
       const urls: Record<string, string> = {};
       for (const [id, blob] of Object.entries(pictures)) {
         // A picture chosen or removed while loading wins over the stored one
@@ -172,7 +106,7 @@ export const useAvatarStore = create<AvatarState>((set, get) => ({
       let result: SavePictureResult;
       try {
         result =
-          !isSessionOnly(id) && (await withStore("readwrite", (store) => store.put(blob, id)))
+          !isSessionOnly(id) && (await getArchiveStore().avatars.put(id, blob))
             ? "saved"
             : "session-only";
       } catch (error) {
@@ -193,7 +127,7 @@ export const useAvatarStore = create<AvatarState>((set, get) => ({
     inTurn(async () => {
       bump(id);
       try {
-        if (!isSessionOnly(id)) await withStore("readwrite", (store) => store.delete(id));
+        if (!isSessionOnly(id)) await getArchiveStore().avatars.remove(id);
       } catch (error) {
         console.warn("[avatars] Couldn't remove the stored picture", error);
         return false;

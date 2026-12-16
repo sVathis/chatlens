@@ -1,21 +1,21 @@
-import type { ChatExport, SourceId, SourceMessage } from "../model/chat";
+import type { ChatExport, MediaFiles, SourceId, SourceMessage } from "../model/chat";
 import type { MediaMetadata, ProcessedMessage } from "../types/messages";
 
-/** Finds and opens a source's attachments. `files` is ChatExport.mediaFiles. */
+/** Finds and opens a source's attachments. `files` is the archive's attachments. */
 export interface MediaResolver {
-  getMetadata(mediaId: string, files: Map<string, File>): Promise<MediaMetadata | null>;
-  getType(mediaId: string, files: Map<string, File>): Promise<"image" | "video" | null>;
-  /** An object URL for the attachment, which the caller must revoke. */
-  createUrl(mediaId: string, files: Map<string, File>): Promise<string | null>;
-  /** An object URL for a video's still image, which the caller must revoke. */
-  createThumbnailUrl(mediaId: string, files: Map<string, File>): Promise<string | null>;
+  getMetadata(mediaId: string, files: MediaFiles): Promise<MediaMetadata | null>;
+  getType(mediaId: string, files: MediaFiles): Promise<"image" | "video" | null>;
+  /** A URL for the attachment, which the caller must revoke (see openMediaUrl). */
+  createUrl(mediaId: string, files: MediaFiles): Promise<string | null>;
+  /** A URL for a video's still image, which the caller must revoke. */
+  createThumbnailUrl(mediaId: string, files: MediaFiles): Promise<string | null>;
 }
 
 export interface ProcessOptions {
   ownerId: string;
   /** Show the conversation from the other participant's side. */
   swapped: boolean;
-  mediaFiles?: Map<string, File>;
+  mediaFiles?: MediaFiles;
   /** Only process this many messages from the start of the list. */
   limit?: number;
 }

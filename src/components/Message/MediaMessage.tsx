@@ -1,6 +1,6 @@
 import { Paper, Text, Loader, Center, Box } from "@mantine/core";
 import { useState, useEffect, useRef, useCallback } from "react";
-import { useMessageStore } from "../../store/messageStore";
+import { useMediaFiles } from "../../hooks/useMediaFiles";
 import { useSource } from "../../hooks/useSource";
 import type { MediaMetadata } from "../../types/messages";
 import { MediaViewer } from "./MediaViewer";
@@ -27,7 +27,7 @@ interface MediaMessageProps {
 }
 
 export function MediaMessage({ mediaId, messageId, isOwner, sticker = false }: MediaMessageProps) {
-  const { exportData } = useMessageStore();
+  const mediaFiles = useMediaFiles();
   const { media } = useSource();
   const look = useLook();
   const bubbleBg = sticker ? "transparent" : isOwner ? look.mediaOwn : look.mediaOther;
@@ -83,11 +83,10 @@ export function MediaMessage({ mediaId, messageId, isOwner, sticker = false }: M
     thumbLoadedRef.current = false;
 
     async function loadMedia() {
-      if (!exportData?.mediaFiles) {
+      if (!mediaFiles) {
         if (!cancelled) {
           console.error("[MediaMessage] No media files available:", {
             mediaId,
-            hasExportData: !!exportData,
           });
           setError("No media files available");
           setIsLoading(false);
@@ -97,9 +96,9 @@ export function MediaMessage({ mediaId, messageId, isOwner, sticker = false }: M
 
       try {
         const [meta, type, url] = await Promise.all([
-          media.getMetadata(mediaId, exportData.mediaFiles),
-          media.getType(mediaId, exportData.mediaFiles),
-          media.createUrl(mediaId, exportData.mediaFiles),
+          media.getMetadata(mediaId, mediaFiles),
+          media.getType(mediaId, mediaFiles),
+          media.createUrl(mediaId, mediaFiles),
         ]);
 
         if (cancelled) {
@@ -119,7 +118,7 @@ export function MediaMessage({ mediaId, messageId, isOwner, sticker = false }: M
             try {
               const thumb = await media.createThumbnailUrl(
                 mediaId,
-                exportData.mediaFiles,
+                mediaFiles,
               );
               if (!cancelled && thumb) {
                 thumbUrlRef.current = thumb;
@@ -143,7 +142,7 @@ export function MediaMessage({ mediaId, messageId, isOwner, sticker = false }: M
         console.error("[MediaMessage] Failed to load media:", {
           error,
           mediaId,
-          hasMediaFiles: !!exportData?.mediaFiles,
+          hasMediaFiles: !!mediaFiles,
         });
         if (!cancelled) setError("Failed to load media");
       } finally {
@@ -162,7 +161,7 @@ export function MediaMessage({ mediaId, messageId, isOwner, sticker = false }: M
       urlRef.current = null;
       thumbUrlRef.current = null;
     };
-  }, [mediaId, exportData, media]);
+  }, [mediaId, mediaFiles, media]);
 
   const paperBaseStyle = {
     maxWidth: "400px",

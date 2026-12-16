@@ -94,6 +94,26 @@ export interface ChatPerson {
   avatarKey?: string;
 }
 
+/**
+ * An attachment the viewer can show: a file the user uploaded, or one that lives somewhere
+ * a URL reaches (a server library).
+ */
+export type MediaFile = Blob | RemoteMediaFile;
+
+export interface RemoteMediaFile {
+  url: string;
+  text(): Promise<string>;
+}
+
+/**
+ * An archive's attachments, keyed as the source's adapter expects. A Map of uploaded
+ * files is one; so is anything that can say which keys it has without holding the files.
+ */
+export interface MediaFiles {
+  has(key: string): boolean;
+  get(key: string): MediaFile | undefined;
+}
+
 export interface ChatExport {
   source: SourceId;
   /** The exporting user's ID, which decides on which side messages appear. */

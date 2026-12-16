@@ -9,6 +9,7 @@ import {
   useLayoutEffect,
 } from "react";
 import { useMessageStore, useExportData } from "../../store/messageStore";
+import { useMediaFiles } from "../../hooks/useMediaFiles";
 import { MessageHeader } from "./MessageHeader";
 import { conversationAvatarKey, personAvatarKey } from "../../look/avatarKeys";
 import {
@@ -60,6 +61,7 @@ export function MessageView() {
     getProcessedMessages,
   } = useMessageStore();
   const exportData = useExportData();
+  const mediaFiles = useMediaFiles();
   const source = useSource();
   const look = useLook();
   const conversation = getSelectedConversation();
@@ -139,6 +141,7 @@ export function MessageView() {
   } = useMessageProcessing({
       conversation,
       exportData,
+      mediaFiles,
       swapped,
       getProcessedMessages,
       cacheProcessedMessages,

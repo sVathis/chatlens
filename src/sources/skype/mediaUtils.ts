@@ -1,4 +1,6 @@
+import type { MediaFiles } from "../../model/chat";
 import type { MediaMetadata } from "../../types/messages";
+import { openMediaUrl } from "../mediaFiles";
 import { IMAGE_EXTS, VIDEO_EXTS } from "../../constants/media";
 
 const uriObjectPattern =
@@ -49,7 +51,7 @@ function isVideoExtension(extension: string): boolean {
 /** Reads the `{mediaId}.json` file Skype writes next to each attachment. */
 export async function getMediaMetadata(
   mediaId: string,
-  mediaFiles: Map<string, File>,
+  mediaFiles: MediaFiles,
 ): Promise<MediaMetadata | null> {
   const jsonFile = mediaFiles.get(`${mediaId}.json`);
   if (!jsonFile) return null;
@@ -60,7 +62,6 @@ export async function getMediaMetadata(
     console.error("[mediaUtils] Failed to parse media metadata:", {
       error,
       mediaId,
-      fileName: jsonFile.name,
     });
     return null;
   }
@@ -73,7 +74,7 @@ export async function getMediaMetadata(
  */
 export async function createMediaUrl(
   mediaId: string,
-  mediaFiles: Map<string, File>,
+  mediaFiles: MediaFiles,
 ): Promise<string | null> {
   try {
     const metadata = await getMediaMetadata(mediaId, mediaFiles);
@@ -95,7 +96,7 @@ export async function createMediaUrl(
         }
 
         if (mediaFile) {
-          return URL.createObjectURL(mediaFile);
+          return openMediaUrl(mediaFile);
         }
       }
     }
@@ -107,7 +108,7 @@ export async function createMediaUrl(
     for (const ext of commonExtensions) {
       const mediaFile = mediaFiles.get(`${mediaId}.1.${ext}`);
       if (mediaFile) {
-        return URL.createObjectURL(mediaFile);
+        return openMediaUrl(mediaFile);
       }
     }
 
@@ -128,7 +129,7 @@ export async function createMediaUrl(
  */
 export async function createVideoThumbnailUrl(
   mediaId: string,
-  mediaFiles: Map<string, File>,
+  mediaFiles: MediaFiles,
 ): Promise<string | null> {
   try {
     // Try jpeg first, then jpg
@@ -138,7 +139,7 @@ export async function createVideoThumbnailUrl(
     }
     
     if (thumbnailFile) {
-      return URL.createObjectURL(thumbnailFile);
+      return openMediaUrl(thumbnailFile);
     }
 
     return null;
@@ -153,7 +154,7 @@ export async function createVideoThumbnailUrl(
 
 export async function getMediaType(
   mediaId: string,
-  mediaFiles: Map<string, File>,
+  mediaFiles: MediaFiles,
 ): Promise<"image" | "video" | null> {
   const metadata = await getMediaMetadata(mediaId, mediaFiles);
   

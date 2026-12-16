@@ -1,12 +1,14 @@
 import { useState, useEffect, startTransition } from "react";
 import { getSource, processForDisplay } from "../sources";
-import type { ChatConversation, ChatExport } from "../model/chat";
+import type { ChatConversation, ChatExport, MediaFiles } from "../model/chat";
 import type { ProcessedMessage } from "../types/messages";
 import { INITIAL_MESSAGE_COUNT } from "../constants/messages";
 
 interface UseMessageProcessingProps {
   conversation: ChatConversation | null;
   exportData: ChatExport | null;
+  /** The archive's attachments (see useMediaFiles). */
+  mediaFiles: MediaFiles | undefined;
   swapped: boolean;
   getProcessedMessages: (
     conversationId: string,
@@ -41,6 +43,7 @@ export function getProcessingKey(conversationId: string, swapped: boolean): stri
 export function useMessageProcessing({
   conversation,
   exportData,
+  mediaFiles,
   swapped,
   getProcessedMessages,
   cacheProcessedMessages,
@@ -91,7 +94,7 @@ export function useMessageProcessing({
         {
           ownerId: exportData.ownerId,
           swapped,
-          mediaFiles: exportData.mediaFiles,
+          mediaFiles,
           limit: messagesToLoad,
         },
         conversation.reactions,
@@ -109,7 +112,7 @@ export function useMessageProcessing({
     conversation?.reactions,
     exportData?.ownerId,
     exportData?.source,
-    exportData?.mediaFiles,
+    mediaFiles,
     swapped,
     loadedMessageCount,
     getProcessedMessages,

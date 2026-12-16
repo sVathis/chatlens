@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { useSource } from "../../hooks/useSource";
 import { useLook } from "../../look";
 import { VoicePlayer } from "./VoicePlayer";
-import { useMessageStore } from "../../store/messageStore";
+import { useMediaFiles } from "../../hooks/useMediaFiles";
 import type { ProcessedMessage } from "../../types/messages";
 import { revokeObjectUrl } from "../../utils/urlManager";
 
@@ -23,7 +23,7 @@ export function AttachmentContent({
   fallback: React.ReactNode;
   color?: string;
 }) {
-  const { exportData } = useMessageStore();
+  const files = useMediaFiles();
   const { media } = useSource();
   const look = useLook();
   const [url, setUrl] = useState<string | null>(null);
@@ -31,7 +31,6 @@ export function AttachmentContent({
   useEffect(() => {
     let cancelled = false;
     let created: string | null = null;
-    const files = exportData?.mediaFiles;
     if (!files) return;
 
     media
@@ -51,7 +50,7 @@ export function AttachmentContent({
       revokeObjectUrl(created, false);
       setUrl(null);
     };
-  }, [attachment.key, exportData, media]);
+  }, [attachment.key, files, media]);
 
   if (!url) return <>{fallback}</>;
 
