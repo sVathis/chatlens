@@ -13,8 +13,16 @@ import type {
  * know which one it has.
  */
 
+/**
+ * Archive IDs that begin with this belong to the in-memory store: an uploaded export,
+ * held only while the page is open. No other backend may give an archive such an ID,
+ * which is how an archive's owner is told from its ID alone (see getStoreForArchive).
+ */
+export const MEMORY_ARCHIVE_PREFIX = "memory:";
+
 /** One export, or several exports of the same account merged into one. */
 export interface ArchiveSummary {
+  /** Unique across backends; names the backend that holds it (see MEMORY_ARCHIVE_PREFIX). */
   id: string;
   source: SourceId;
   /** The exporting user's ID, which decides on which side messages appear. */

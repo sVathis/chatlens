@@ -1,7 +1,12 @@
 import type { ChatConversation, ChatExport } from "../model/chat";
 import { getSource } from "../sources";
 import { browserAvatars } from "./browserAvatars";
-import type { ArchiveStore, ArchiveSummary, ConversationSummary } from "./types";
+import {
+  MEMORY_ARCHIVE_PREFIX,
+  type ArchiveStore,
+  type ArchiveSummary,
+  type ConversationSummary,
+} from "./types";
 
 interface Held {
   summary: ArchiveSummary;
@@ -24,7 +29,7 @@ export class MemoryArchiveStore implements ArchiveStore {
   /** Holds an uploaded export, as it is: the same objects are handed back later. */
   add(data: ChatExport): ArchiveSummary {
     const summary: ArchiveSummary = {
-      id: `memory:${++this.added}`,
+      id: `${MEMORY_ARCHIVE_PREFIX}${++this.added}`,
       source: data.source,
       ownerId: data.ownerId,
       exportedAt: data.exportedAt,

@@ -1,9 +1,21 @@
+import { createElement } from "react";
+import { flushSync } from "react-dom";
+import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { useMediaFiles } from "../hooks/useMediaFiles";
 import type { MediaFiles, RemoteMediaFile } from "../model/chat";
 import { openMediaUrl } from "../sources/mediaFiles";
 import { skypeSource } from "../sources/skype";
 import { viberSource } from "../sources/viber";
-import { MemoryArchiveStore, getArchiveStore, memoryArchives } from "../storage";
+import {
+  MEMORY_ARCHIVE_PREFIX,
+  MemoryArchiveStore,
+  getArchiveStore,
+  getStoreForArchive,
+  memoryArchives,
+  setArchiveStore,
+  type ArchiveStore,
+} from "../storage";
 import { useMessageStore } from "../store/messageStore";
 import {
   CONVERSATION_ID,
@@ -163,6 +175,105 @@ describe("a loaded export and the archive store", () => {
 
     expect(store().archiveId).toBeNull();
     expect(await memoryArchives.listArchives()).toEqual([]);
+  });
+});
+
+describe("an uploaded export while a server library is the active backend", () => {
+  const initialState = useMessageStore.getState();
+  const store = () => useMessageStore.getState();
+  const SERVER_ARCHIVE = "7";
+  const serverFiles: MediaFiles = { has: () => false, get: () => undefined };
+
+  /** A stand-in for the server backend: it holds one archive and none of the uploads. */
+  function serverStore() {
+    const asked: string[] = [];
+    const notHere = (archiveId: string) =>
+      Promise.reject(new Error(`The server has no archive "${archiveId}".`));
+    const backend: ArchiveStore = {
+      kind: "server",
+      listArchives: async () => [],
+      listPeople: notHere,
+      listConversations: notHere,
+      loadMessages: notHere,
+      media: (archiveId) => {
+        asked.push(archiveId);
+        return archiveId === SERVER_ARCHIVE ? serverFiles : undefined;
+      },
+      avatars: memoryArchives.avatars,
+    };
+    return { backend, asked };
+  }
+
+  /** What useMediaFiles gives a component, for the archive on screen. */
+  function mediaOnScreen(): MediaFiles | undefined {
+    let seen: MediaFiles | undefined;
+    const Probe = () => {
+      seen = useMediaFiles();
+      return null;
+    };
+    const host = document.createElement("div");
+    const root = createRoot(host);
+    flushSync(() => root.render(createElement(Probe)));
+    root.unmount();
+    return seen;
+  }
+
+  beforeEach(() => {
+    useMessageStore.setState(initialState, true);
+  });
+  afterEach(() => {
+    store().unloadExport();
+    setArchiveStore(memoryArchives);
+  });
+
+  it("keeps its attachments: they are asked of the store that holds the upload", () => {
+    const { backend, asked } = serverStore();
+    setArchiveStore(backend);
+    const { chatExport } = createSyntheticExport(COUNT);
+    const mediaFiles = new Map([["abc.1.jpg", new File(["x"], "abc.1.jpg")]]);
+
+    store().setExportData({ ...chatExport, mediaFiles });
+
+    const archiveId = store().archiveId!;
+    expect(archiveId.startsWith(MEMORY_ARCHIVE_PREFIX)).toBe(true);
+    expect(getArchiveStore()).toBe(backend);
+    expect(getStoreForArchive(archiveId)).toBe(memoryArchives);
+    expect(mediaOnScreen()).toBe(mediaFiles);
+    // The upload's ID never reaches the server
+    expect(asked).toEqual([]);
+  });
+
+  it("can still be read whole, and is let go of as before", async () => {
+    setArchiveStore(serverStore().backend);
+    store().setExportData(createSyntheticExport(COUNT).chatExport);
+    const archiveId = store().archiveId!;
+
+    const owner = getStoreForArchive(archiveId);
+    expect(await owner.loadMessages(archiveId, CONVERSATION_ID)).toHaveLength(COUNT);
+    expect((await owner.listConversations(archiveId)).length).toBe(3);
+
+    store().unloadExport();
+
+    // Still the in-memory store's to answer for, which now has nothing
+    expect(getStoreForArchive(archiveId)).toBe(memoryArchives);
+    expect(getStoreForArchive(archiveId).media(archiveId)).toBeUndefined();
+  });
+
+  it("leaves the server's own archives to the server", () => {
+    const { backend, asked } = serverStore();
+    setArchiveStore(backend);
+
+    expect(getStoreForArchive(SERVER_ARCHIVE)).toBe(backend);
+    useMessageStore.setState({ archiveId: SERVER_ARCHIVE });
+    expect(mediaOnScreen()).toBe(serverFiles);
+    expect(asked).toEqual([SERVER_ARCHIVE]);
+
+    useMessageStore.setState({ archiveId: null });
+  });
+
+  it("routes every archive to the in-memory store when there is no server", () => {
+    expect(getStoreForArchive(`${MEMORY_ARCHIVE_PREFIX}1`)).toBe(memoryArchives);
+    expect(getStoreForArchive(SERVER_ARCHIVE)).toBe(memoryArchives);
   });
 });
 
