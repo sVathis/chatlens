@@ -16,6 +16,12 @@ export interface FakeLibrary {
   failing: { pattern: RegExp; status: number } | null;
   /** Makes every answer wait this long. */
   delayMs: number;
+  /**
+   * Makes requests whose path and query match go wrong as a network does, until cleared:
+   * "network" never answers (the request is rejected), "body" answers and then breaks
+   * off while the answer is being read.
+   */
+  breaking: { pattern: RegExp; how: "network" | "body" } | null;
   /** The contact pictures the server keeps, by key. */
   pictures: Map<string, Blob>;
   /** Every request that changes something: its method, path and the headers it came with. */
@@ -133,6 +139,7 @@ export function fakeLibrary(archives: FakeArchive[]): FakeLibrary {
     requests: [],
     failing: null,
     delayMs: 0,
+    breaking: null,
     pictures: new Map(),
     changes: [],
     store: new ServerArchiveStore("/api/", async (input, init) => {
@@ -149,7 +156,14 @@ export function fakeLibrary(archives: FakeArchive[]): FakeLibrary {
       if (library.failing?.pattern.test(url.pathname)) {
         return json({ error: "Synthetic failure" }, library.failing.status);
       }
-      return answer(url, init);
+      const breaking = library.breaking?.pattern.test(url.pathname + url.search) ? library.breaking.how : null;
+      if (breaking === "network") throw new TypeError("Failed to fetch");
+      const response = answer(url, init);
+      if (breaking === "body") {
+        const cutShort = () => Promise.reject(new TypeError("The connection was closed before the answer was complete"));
+        return Object.assign(response, { blob: cutShort, json: cutShort, text: cutShort });
+      }
+      return response;
     }),
   };
   return library;

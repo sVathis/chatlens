@@ -184,6 +184,126 @@ describe("contact pictures over the API", () => {
   });
 });
 
+describe("telling a browser whether the picture it has is still the one", () => {
+  it("goes by the picture itself: two of the same size, stored one right after the other, differ", async () => {
+    // The same length, and no time between them to tell them apart by
+    const first = Uint8Array.from([...TINY_PNG.slice(0, 8), 1, 1, 1, 1]);
+    const second = Uint8Array.from([...TINY_PNG.slice(0, 8), 2, 2, 2, 2]);
+    library.db.query("INSERT INTO avatars (key, mime, bytes, updated_at) VALUES (?, 'image/png', ?, '2026-01-01T00:00:00.000Z')").run(SKYPE_KEY, first);
+    const before = (await get(SKYPE_KEY)).headers.get("ETag")!;
+    library.db.query("UPDATE avatars SET bytes = ? WHERE key = ?").run(second, SKYPE_KEY);
+
+    const after = await get(SKYPE_KEY, { "If-None-Match": before });
+
+    // Not "unchanged": the browser is given the new picture
+    expect(after.status).toBe(200);
+    expect(new Uint8Array(await after.arrayBuffer())).toEqual(second);
+    expect(after.headers.get("ETag")).not.toBe(before);
+    expect((await get(SKYPE_KEY, { "If-None-Match": after.headers.get("ETag")! })).status).toBe(304);
+  });
+
+  it("says a picture put back is the same picture", async () => {
+    await put(SKYPE_KEY, TINY_PNG);
+    const original = (await get(SKYPE_KEY)).headers.get("ETag")!;
+    await put(SKYPE_KEY, JPEG);
+    await put(SKYPE_KEY, TINY_PNG);
+
+    expect((await get(SKYPE_KEY)).headers.get("ETag")).toBe(original);
+    // And the same picture under two keys is one picture
+    await put(VIBER_KEY, TINY_PNG);
+    expect((await get(VIBER_KEY)).headers.get("ETag")).toBe(original);
+  });
+});
+
+describe("a picture that arrives without saying how large it is", () => {
+  /** A request body sent in pieces, with no Content-Length, that counts how much of it was taken. */
+  function pieces(total: number, size = 256 * 1024) {
+    const sent = { bytes: 0, cancelled: false };
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (sent.bytes >= total) return controller.close();
+        const piece = new Uint8Array(Math.min(size, total - sent.bytes));
+        if (sent.bytes === 0) piece.set(TINY_PNG);
+        sent.bytes += piece.length;
+        controller.enqueue(piece);
+      },
+      cancel() {
+        sent.cancelled = true;
+      },
+      // Nothing is made ready ahead: a piece exists only once whoever reads asks for it
+    }, { highWaterMark: 0 });
+    return { body, sent };
+  }
+  const send = (key: string, body: ReadableStream<Uint8Array>) =>
+    ask(url(key), { method: "PUT", headers: own, body, duplex: "half" } as RequestInit);
+
+  it("is read no further than the limit, and not kept", async () => {
+    const { body, sent } = pieces(MAX_AVATAR_BYTES * 4);
+
+    const response = await send(SKYPE_KEY, body);
+
+    expect(response.status).toBe(413);
+    expect(await listed()).toEqual([]);
+    // The rest was never asked for
+    expect(sent.cancelled).toBe(true);
+    expect(sent.bytes).toBeLessThan(MAX_AVATAR_BYTES * 2);
+  });
+
+  it("is kept when it turns out to be within the limit", async () => {
+    const { body } = pieces(MAX_AVATAR_BYTES);
+
+    expect((await send(SKYPE_KEY, body)).status).toBe(200);
+    expect((await listed()).map((p) => p.size)).toEqual([MAX_AVATAR_BYTES]);
+    const { body: small } = pieces(TINY_PNG.length);
+    expect((await send(VIBER_KEY, small)).status).toBe(200);
+    expect(new Uint8Array(await (await get(VIBER_KEY)).arrayBuffer())).toEqual(TINY_PNG);
+  });
+
+  it("is not read at all under a key nothing may be stored under", async () => {
+    for (const key of ["session:viber:synthetic:contact:2", "", "k".repeat(513)]) {
+      const { body, sent } = pieces(MAX_AVATAR_BYTES * 4);
+      expect((await send(key, body)).status).toBe(400);
+      expect(sent.bytes).toBe(0);
+    }
+    expect(await listed()).toEqual([]);
+  });
+});
+
+describe("a library from before pictures were kept on the server", () => {
+  it("gains the pictures table and keeps every archive as it was", async () => {
+    const { id } = await store(library, skypeExport(30), "Skype");
+    const conversations = library.db.query("SELECT * FROM conversations ORDER BY archive_id, id").all();
+    const messages = library.db.query("SELECT * FROM messages ORDER BY archive_id, conversation_id, position").all();
+    const imports = library.db.query("SELECT * FROM imports").all();
+    // As the schema before this one left it: no pictures table, the version before
+    library.db.exec("DROP TABLE avatars; PRAGMA user_version = 2;");
+    library.close();
+
+    library = openLibrary(dataDir);
+
+    expect((library.db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(3);
+    expect(listArchives(library).map((archive) => archive.id)).toEqual([id]);
+    expect(library.db.query("SELECT * FROM conversations ORDER BY archive_id, id").all()).toEqual(conversations);
+    expect(library.db.query("SELECT * FROM messages ORDER BY archive_id, conversation_id, position").all()).toEqual(messages);
+    expect(library.db.query("SELECT * FROM imports").all()).toEqual(imports);
+    // And pictures can be kept from here on
+    expect(await listed()).toEqual([]);
+    expect((await put(SKYPE_KEY, TINY_PNG)).status).toBe(200);
+    expect(listAvatars(library).map((p) => p.key)).toEqual([SKYPE_KEY]);
+  });
+
+  it("is left alone when it is opened a second time", async () => {
+    await put(SKYPE_KEY, TINY_PNG);
+    library.close();
+    library = openLibrary(dataDir);
+    library.close();
+
+    library = openLibrary(dataDir);
+
+    expect(readAvatar(library, SKYPE_KEY)!.bytes).toEqual(TINY_PNG);
+  });
+});
+
 describe("contact pictures and the library", () => {
   it("are still there when the library is opened again", async () => {
     await put(SKYPE_KEY, TINY_PNG);

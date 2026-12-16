@@ -12,9 +12,16 @@ import type { Library } from "./library";
 const MAX_KEY_LENGTH = 512;
 
 /**
- * What kind of picture some bytes are, told from the bytes themselves. Only kinds a
- * browser shows as a picture and nothing more: no SVG, which can carry scripts, and
- * nothing that merely claims to be an image.
+ * What kind of picture some bytes say they are, by the signature a file of that kind
+ * starts with. Only kinds a browser shows as a picture and nothing more: no SVG, which
+ * can carry scripts, and nothing that merely claims a type in its request.
+ *
+ * This is a check of the signature, not of the picture: the rest of the file isn't
+ * decoded, so a file can pass and still not display. That is by choice (decoding images
+ * on the server would take an image library for little gain): what a stored file can do
+ * is bounded by how it is served, as exactly this type, with `nosniff` and a sandbox CSP,
+ * so a browser shows it as a picture or not at all. The app itself only sends files the
+ * browser has decoded.
  */
 export function pictureType(bytes: Uint8Array): string | null {
   const starts = (...signature: number[]) => signature.every((byte, i) => bytes[i] === byte);

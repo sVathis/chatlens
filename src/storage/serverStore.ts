@@ -35,15 +35,23 @@ export class ServerArchiveStore implements ArchiveStore {
    */
   readonly avatars: AvatarBackend = {
     readAll: async () => {
+      // Not being able to list them at all is a failure, and is thrown: the caller tries
+      // again later. It is not the same as a library with no pictures
       const entries = await this.read<{ key: string }[]>("avatars");
       const pictures: Record<string, Blob> = {};
-      await Promise.all(
+      // Each on its own: a picture that can't be fetched or read (the server refuses, the
+      // network drops, the answer is cut short) is left out, and costs none of the others
+      const results = await Promise.allSettled(
         entries.map(async ({ key }) => {
           const response = await this.fetchFn(this.apiBase + pictureUrl(key));
-          // One picture that can't be read doesn't cost the others
           if (response.ok) pictures[key] = await response.blob();
         }),
       );
+      for (const [index, result] of results.entries()) {
+        if (result.status === "rejected") {
+          console.warn("[avatars] Couldn't read the picture for", entries[index].key, result.reason);
+        }
+      }
       return pictures;
     },
     put: async (key, picture) => {

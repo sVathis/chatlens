@@ -122,7 +122,7 @@ const MIGRATIONS: string[] = [
   -- person in every archive, so a picture belongs to no archive and outlives them all.
   CREATE TABLE avatars (
     key        TEXT PRIMARY KEY,
-    -- Told from the picture's own bytes when it was stored, never from what was claimed
+    -- From the file's signature when it was stored, never from what the request claimed
     mime       TEXT NOT NULL,
     bytes      BLOB NOT NULL,
     updated_at TEXT NOT NULL

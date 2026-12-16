@@ -181,12 +181,14 @@ function serveMedia(request: Request, file: string, key: string): Response {
   });
 }
 
-/** A contact picture, as a type the server itself told from its bytes when storing it. */
+/** A contact picture, as the type the server took from its file signature when storing it. */
 function servePicture(
   request: Request,
   picture: { mime: string; bytes: Uint8Array; updatedAt: string },
 ): Response {
-  const etag = `"${picture.bytes.length.toString(36)}-${Date.parse(picture.updatedAt).toString(36)}"`;
+  // Of the picture's own bytes: two pictures are never taken for one, however alike in
+  // size and however close together they were stored
+  const etag = `"${new Bun.CryptoHasher("sha256").update(picture.bytes).digest("hex")}"`;
   const headers: Record<string, string> = {
     "Content-Type": picture.mime,
     "Content-Disposition": "inline",
@@ -209,6 +211,35 @@ const PICTURE_REFUSALS: Record<string, [number, string]> = {
   "not-a-picture": [415, "That isn't a picture ChatLens can keep (PNG, JPEG, GIF, WebP, AVIF or BMP)."],
 };
 
+/**
+ * A request's body, or null once it turns out longer than `limit`: it is read piece by
+ * piece and dropped there, so a body of any length costs the server no more than the
+ * limit in memory.
+ */
+async function readUpTo(request: Request, limit: number): Promise<Uint8Array | null> {
+  if (!request.body) return new Uint8Array();
+  const reader = request.body.getReader();
+  const pieces: Uint8Array[] = [];
+  let length = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    length += value.length;
+    if (length > limit) {
+      await reader.cancel().catch(() => {});
+      return null;
+    }
+    pieces.push(value);
+  }
+  const bytes = new Uint8Array(length);
+  let at = 0;
+  for (const piece of pieces) {
+    bytes.set(piece, at);
+    at += piece.length;
+  }
+  return bytes;
+}
+
 /** Storing and removing contact pictures. */
 async function handleAvatarWrite(request: Request, url: URL, library: Library): Promise<Response> {
   const key = url.searchParams.get("key");
@@ -220,11 +251,16 @@ async function handleAvatarWrite(request: Request, url: URL, library: Library): 
   }
 
   if (request.method === "PUT") {
-    // Said to be too large: not read at all. What arrives is measured again below
+    // A key nothing may be stored under: refused before any of the body is read
+    if (!isStorableKey(key)) return json({ error: PICTURE_REFUSALS.key[1] }, 400);
+    // Said to be too large: not read at all
     if (Number(request.headers.get("Content-Length") ?? 0) > MAX_AVATAR_BYTES) {
       return json({ error: PICTURE_REFUSALS["too-large"][1] }, 413);
     }
-    const result = putAvatar(library, key, new Uint8Array(await request.arrayBuffer()));
+    // Not said, or said wrongly: read only as far as the limit, and no further
+    const bytes = await readUpTo(request, MAX_AVATAR_BYTES);
+    if (bytes === null) return json({ error: PICTURE_REFUSALS["too-large"][1] }, 413);
+    const result = putAvatar(library, key, bytes);
     if ("refused" in result) {
       const [status, error] = PICTURE_REFUSALS[result.refused];
       return json({ error }, status);

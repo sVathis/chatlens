@@ -27,7 +27,17 @@ interface AvatarState {
   urls: Record<string, string>;
   /** People whose picture is shown but isn't stored, so it goes when the page closes. */
   unsaved: Record<string, true>;
+  /** The stored pictures have been read, or are being read. */
   loaded: boolean;
+  /** How many times in a row reading them failed. */
+  loadFailures: number;
+  /** After a failure: the time before which they are not asked for again. */
+  retryAt: number;
+  /**
+   * Reads the stored pictures, once. If that fails it can be asked again (every avatar
+   * that appears asks), and is carried out again only after a wait that grows with each
+   * failure.
+   */
   load: () => Promise<void>;
   setPicture: (id: string, file: Blob) => Promise<SavePictureResult>;
   /**
@@ -36,6 +46,9 @@ interface AvatarState {
    */
   removePicture: (id: string) => Promise<boolean>;
 }
+
+/** How long to leave it after the first, second, and every later failure to read the pictures. */
+export const RETRY_WAITS_MS = [2_000, 10_000, 60_000];
 
 /** Whether the browser can decode the file as an image (when it can tell). */
 async function decodes(blob: Blob): Promise<boolean> {
@@ -73,9 +86,12 @@ export const useAvatarStore = create<AvatarState>((set, get) => ({
   urls: {},
   unsaved: {},
   loaded: false,
+  loadFailures: 0,
+  retryAt: 0,
 
   load: async () => {
-    if (get().loaded) return;
+    // Read once; after a failure, not again before the wait is over
+    if (get().loaded || Date.now() < get().retryAt) return;
     set({ loaded: true });
     const before = new Map(versions);
     try {
@@ -87,9 +103,15 @@ export const useAvatarStore = create<AvatarState>((set, get) => ({
           urls[id] = URL.createObjectURL(blob);
         }
       }
-      set((state) => ({ urls: { ...state.urls, ...urls } }));
+      set((state) => ({ urls: { ...state.urls, ...urls }, loadFailures: 0, retryAt: 0 }));
     } catch (error) {
-      console.warn("[avatars] Couldn't read the stored pictures", error);
+      // Not being able to ask (a server that is away for a moment) is not the same as
+      // there being no pictures: it is tried again, the next time a picture is wanted,
+      // but not at once and less and less often, so a server that is down isn't hammered
+      const failures = get().loadFailures + 1;
+      const wait = RETRY_WAITS_MS[Math.min(failures, RETRY_WAITS_MS.length) - 1];
+      console.warn(`[avatars] Couldn't read the stored pictures; trying again in ${wait / 1000} s at the earliest`, error);
+      set({ loaded: false, loadFailures: failures, retryAt: Date.now() + wait });
     }
   },
 
