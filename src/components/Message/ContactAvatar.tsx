@@ -15,7 +15,8 @@ interface ContactAvatarProps {
 /**
  * A person's round picture, as Skype and Viber show them: the picture the user chose for
  * them, or their initials on a colour of their own. Exports carry no profile pictures, so with
- * `editable` the avatar is a button that lets the user pick one (kept in this browser).
+ * `editable` the avatar is a button that lets the user pick one (kept in this browser, or
+ * by the server library when there is one).
  */
 export function ContactAvatar({ id, name, size, editable = false }: ContactAvatarProps) {
   const url = useAvatarUrl(id);
@@ -54,14 +55,15 @@ export function ContactAvatar({ id, name, size, editable = false }: ContactAvata
       );
     } else if (result === "session-only") {
       window.alert(
-        "This browser couldn't save the picture, so it is shown only until this page closes.",
+        // Wherever pictures are kept: this browser, or the server library
+        "The picture couldn't be saved, so it is shown only until this page closes.",
       );
     }
   };
   const remove = async () => {
     if (!(await useAvatarStore.getState().removePicture(id))) {
       window.alert(
-        "This browser's storage couldn't delete the picture, so it is still kept. Try again.",
+        "The picture couldn't be deleted, so it is still kept. Try again.",
       );
     }
   };

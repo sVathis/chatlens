@@ -117,6 +117,17 @@ const MIGRATIONS: string[] = [
   -- Finding the archives that have a message (a link's target)
   CREATE INDEX messages_by_id ON messages (conversation_id, id);
   `,
+  `
+  -- Pictures the user chose for people and chats, by avatar key. A key names the same
+  -- person in every archive, so a picture belongs to no archive and outlives them all.
+  CREATE TABLE avatars (
+    key        TEXT PRIMARY KEY,
+    -- Told from the picture's own bytes when it was stored, never from what was claimed
+    mime       TEXT NOT NULL,
+    bytes      BLOB NOT NULL,
+    updated_at TEXT NOT NULL
+  ) WITHOUT ROWID;
+  `,
 ];
 
 /** Opens (and, the first time, creates) the database in a data folder. */

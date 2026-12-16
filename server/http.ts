@@ -2,6 +2,8 @@ import { existsSync, statSync } from "node:fs";
 import { isIP } from "node:net";
 import { hostname } from "node:os";
 import { resolve, sep } from "node:path";
+import { MAX_AVATAR_BYTES } from "../src/model/chat";
+import { isStorableKey, listAvatars, putAvatar, readAvatar, removeAvatar } from "./avatars";
 import { ImportError, previewImport, runImport } from "./importer";
 import {
   describeArchives,
@@ -179,10 +181,74 @@ function serveMedia(request: Request, file: string, key: string): Response {
   });
 }
 
+/** A contact picture, as a type the server itself told from its bytes when storing it. */
+function servePicture(
+  request: Request,
+  picture: { mime: string; bytes: Uint8Array; updatedAt: string },
+): Response {
+  const etag = `"${picture.bytes.length.toString(36)}-${Date.parse(picture.updatedAt).toString(36)}"`;
+  const headers: Record<string, string> = {
+    "Content-Type": picture.mime,
+    "Content-Disposition": "inline",
+    "X-Content-Type-Options": "nosniff",
+    "Content-Security-Policy": "default-src 'none'; sandbox",
+    // Checked each time: the picture under a key can be changed, from any browser
+    "Cache-Control": "private, no-cache",
+    ETag: etag,
+  };
+  if (request.headers.get("If-None-Match") === etag) return new Response(null, { status: 304, headers });
+  return new Response(request.method === "HEAD" ? null : picture.bytes, {
+    headers: { ...headers, "Content-Length": String(picture.bytes.length) },
+  });
+}
+
+const PICTURE_REFUSALS: Record<string, [number, string]> = {
+  key: [400, "A picture needs a key, and one that isn't only good for a single page."],
+  empty: [400, "The picture is empty."],
+  "too-large": [413, `A picture can be ${Math.round(MAX_AVATAR_BYTES / (1024 * 1024))} MB at most.`],
+  "not-a-picture": [415, "That isn't a picture ChatLens can keep (PNG, JPEG, GIF, WebP, AVIF or BMP)."],
+};
+
+/** Storing and removing contact pictures. */
+async function handleAvatarWrite(request: Request, url: URL, library: Library): Promise<Response> {
+  const key = url.searchParams.get("key");
+
+  if (request.method === "DELETE") {
+    if (!isStorableKey(key)) return json({ error: PICTURE_REFUSALS.key[1] }, 400);
+    removeAvatar(library, key);
+    return json({ removed: key });
+  }
+
+  if (request.method === "PUT") {
+    // Said to be too large: not read at all. What arrives is measured again below
+    if (Number(request.headers.get("Content-Length") ?? 0) > MAX_AVATAR_BYTES) {
+      return json({ error: PICTURE_REFUSALS["too-large"][1] }, 413);
+    }
+    const result = putAvatar(library, key, new Uint8Array(await request.arrayBuffer()));
+    if ("refused" in result) {
+      const [status, error] = PICTURE_REFUSALS[result.refused];
+      return json({ error }, status);
+    }
+    return json(result.stored);
+  }
+
+  return new Response("Method not allowed", { status: 405, headers: { Allow: "GET, HEAD, PUT, DELETE" } });
+}
+
 function handleApi(request: Request, url: URL, library: Library): Response {
   const path = url.pathname.slice("/api/".length).split("/");
 
   if (path.length === 1 && path[0] === "health") return json(HEALTH);
+
+  if (path[0] === "avatars") {
+    if (path.length === 1) return json(listAvatars(library));
+    if (path.length === 2 && path[1] === "picture") {
+      const key = url.searchParams.get("key");
+      const picture = key === null ? null : readAvatar(library, key);
+      return picture ? servePicture(request, picture) : notFound("Picture");
+    }
+    return notFound("Endpoint");
+  }
 
   if (path[0] !== "archives") return notFound("Endpoint");
   if (path.length === 1) {
@@ -274,7 +340,10 @@ async function readBody(request: Request): Promise<Record<string, unknown> | nul
   }
 }
 
-/** The routes that change the library: importing an export, and removing an archive. */
+/**
+ * The routes that change the library: importing an export, removing an archive, and
+ * storing or removing a contact picture.
+ */
 async function handleWrite(
   request: Request,
   url: URL,
@@ -283,6 +352,15 @@ async function handleWrite(
 ): Promise<Response> {
   if (!isOwnRequest(request, url)) return json({ error: "This request didn't come from ChatLens." }, 403);
   const path = url.pathname.slice("/api/".length).split("/");
+
+  if (path.length === 2 && path[0] === "avatars" && path[1] === "picture") {
+    try {
+      return await handleAvatarWrite(request, url, library);
+    } catch (error) {
+      console.error("[server] Storing a picture failed:", error);
+      return json({ error: "The picture couldn't be stored." }, 500);
+    }
+  }
 
   try {
     if (request.method === "DELETE" && path.length === 2 && path[0] === "archives") {
@@ -321,8 +399,9 @@ async function handleWrite(
 }
 
 /**
- * Answers a request. Everything is a read, except importing an export (POST /api/imports)
- * and removing an archive (DELETE /api/archives/:id).
+ * Answers a request. Everything is a read, except importing an export (POST /api/imports),
+ * removing an archive (DELETE /api/archives/:id), and storing or removing a contact
+ * picture (PUT and DELETE /api/avatars/picture).
  */
 export function createHandler({ library, staticDir, sources = {}, allowedHosts = [] }: ServerOptions) {
   return (request: Request): Response | Promise<Response> => {

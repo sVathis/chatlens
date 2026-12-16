@@ -1,20 +1,20 @@
 import { useEffect } from "react";
 import { create } from "zustand";
-import { SESSION_AVATAR_PREFIX } from "../model/chat";
+import { MAX_AVATAR_BYTES, SESSION_AVATAR_PREFIX } from "../model/chat";
 import { getArchiveStore } from "../storage";
 
 /**
  * Pictures the user chose for people, by their ID in the export (a Skype ID such as
  * "8:live:someone"). Exports don't include profile pictures, so these are the only ones
  * ChatLens has. Where they are kept is the archive store's business (AvatarBackend):
- * without a server, this browser's IndexedDB, which they never leave.
+ * without a server, this browser's IndexedDB, which they never leave; with a server
+ * library, the server, so that every browser that opens the library shows them.
  */
 
 // Pictures under a session-only key are shown but never stored (see ChatPerson.avatarKey)
 const isSessionOnly = (id: string) => id.startsWith(SESSION_AVATAR_PREFIX);
 
-/** A profile picture doesn't need more; this keeps a stray huge file out of the database. */
-export const MAX_AVATAR_BYTES = 5 * 1024 * 1024;
+export { MAX_AVATAR_BYTES };
 
 /**
  * What became of a chosen picture: stored in the browser, shown only until the page
