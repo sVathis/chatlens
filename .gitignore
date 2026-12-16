@@ -33,3 +33,11 @@ playwright-report/
 
 # The server library (bun run server)
 /data/
+
+# The server as one file, for the Docker image (bun run build:server)
+dist-server
+
+# Docker: where docker-compose.yml looks for exports by default, and its settings.
+# Exports are private: they are mounted into the container, never committed.
+/exports/
+.env

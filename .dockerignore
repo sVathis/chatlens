@@ -1,0 +1,18 @@
+# What the image is built from is the source; everything made or kept locally stays out.
+# Above all the library and any exports: they are private, and are mounted, never copied.
+.git
+.github
+node_modules
+dist
+dist-server
+data
+exports
+test-results
+playwright-report
+docs
+*.log
+.env
+.env.*
+Dockerfile
+docker-compose.yml
+.dockerignore

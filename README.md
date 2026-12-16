@@ -267,7 +267,46 @@ GitHub Actions runs all of these (lint, `bun run test`, `bun run test:server`, b
 
 ### The server library (work in progress)
 
-ChatLens can also run behind a small server that keeps archives on disk, so an export is imported once and the same library is there from any browser on your network. This is being built in steps: **the server, reading from it, and importing Skype and Viber exports are done; a Docker image, contact pictures on the server and Gmail are not yet.**
+ChatLens can also run behind a small server that keeps archives on disk, so an export is imported once and the same library is there from any browser on your network. This is being built in steps: **the server, reading from it, importing Skype and Viber exports, and a Docker image are done; contact pictures on the server and Gmail are not yet.**
+
+#### With Docker
+
+The simplest way to run it is the container: one image with the app and the server, your exports mounted read-only, and one volume for the library.
+
+1. Put your exports where the container can be given them: a folder of Skype exports (each a folder with `messages.json` and `media/`) and a folder of Viber exports (each a folder with `viber_export.json` and `media/`).
+2. Copy `.env.example` to `.env` and set those folders in it:
+
+   ```
+   CHATLENS_SKYPE_EXPORTS=/path/to/skype-exports
+   CHATLENS_VIBER_EXPORTS=/path/to/viber-exports
+   ```
+
+3. Build and start it:
+
+   ```bash
+   docker compose up -d --build
+   ```
+
+4. Open `http://<this machine's address>:4180` from any browser on your network, and import from the **Library** screen.
+
+What [`docker-compose.yml`](docker-compose.yml) sets up:
+
+| | |
+|---|---|
+| Exports | `/sources/skype`, `/sources/viber` and `/sources/gmail`, mounted **read-only**. Gmail's is reserved: listed, not read |
+| Library | The `chatlens-data` volume at `/data`: the database and the media copied into it. `docker compose down` keeps it; `docker compose down --volumes` deletes it |
+| Port | `4180`, published on every address of the machine (`CHATLENS_PORT` changes it). There is no login, so anyone on your network can read the library. For this machine only, publish it as `127.0.0.1:4180:4180` |
+| Limits | The server runs as an unprivileged user, the container's own files are read-only, and it has no extra capabilities. It can write to `/data` and nowhere else |
+
+Things to know:
+
+- **Opening it by name.** The server answers to an IP address, but not to a name unless told, and inside a container it can't know the machine's name. To use `http://nas.local:4180`, set `CHATLENS_ALLOWED_HOSTS=nas.local` in `.env`.
+- **Reading your exports.** The server runs as user ID 1000. If your export folders can't be read by others, add `user: "<your uid>:<your gid>"` to the service in `docker-compose.yml`; the `chatlens-data` volume must then be writable by that user too.
+- **Updating.** `git pull`, then `docker compose up -d --build`. The library stays in its volume.
+- **Backing up.** The library is the `/data` volume, whole: `chatlens.db` and `media/`. Stop the container before copying it.
+- The image is built on your machine from this repository; it isn't published anywhere.
+
+#### Without Docker
 
 ```
 # The server: the library's API, and the built app if there is a dist/ folder.

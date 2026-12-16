@@ -1,0 +1,50 @@
+# ChatLens with its server library. Start it with:
+#
+#   docker compose up -d --build
+#
+# then open http://<this machine's address>:4180 from any browser on your network.
+#
+# Where your exports are is set in a .env file beside this one (see .env.example), or in
+# the environment. Each folder holds exports as folders: one with messages.json and media/
+# for Skype, one with viber_export.json and media/ for Viber. They are mounted read-only:
+# ChatLens can read them and nothing else.
+
+services:
+  chatlens:
+    build: .
+    image: chatlens:local
+    container_name: chatlens
+    restart: unless-stopped
+
+    ports:
+      # Published on every address of this machine, so the rest of your network reaches
+      # it. There is no login: anyone who can reach it can read the library. To keep it
+      # to this machine, write "127.0.0.1:4180:4180".
+      - "${CHATLENS_PORT:-4180}:4180"
+
+    environment:
+      # Names you reach ChatLens by other than an IP address, comma-separated (for
+      # example the name your router gives this machine). Inside a container the server
+      # can't know the machine's own name, so a name has to be listed here to be answered.
+      CHATLENS_ALLOWED_HOSTS: "${CHATLENS_ALLOWED_HOSTS:-}"
+
+    volumes:
+      # The library: its database and the media copied into it. Keep this volume.
+      - chatlens-data:/data
+      # Your exports, read-only
+      - "${CHATLENS_SKYPE_EXPORTS:-./exports/skype}:/sources/skype:ro"
+      - "${CHATLENS_VIBER_EXPORTS:-./exports/viber}:/sources/viber:ro"
+      # Reserved for Gmail (Google Takeout): mounted, listed, and not read yet
+      - "${CHATLENS_GMAIL_EXPORTS:-./exports/gmail}:/sources/gmail:ro"
+
+    # The server writes to /data and nowhere else
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  chatlens-data:
