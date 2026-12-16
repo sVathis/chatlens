@@ -79,6 +79,60 @@ describe("the database", () => {
   });
 });
 
+describe("a library whose list lines were kept by an earlier ChatLens", () => {
+  // The sample's direct chat, ending at the message the exporter could not read
+  const endingInUnreadNotice = (): ChatExport => {
+    const data = viberExport();
+    const chat = data.conversations.find((c) => c.id === "viber:10")!;
+    chat.messages = chat.messages.slice(chat.messages.findIndex((m) => m.id === "115"));
+    return data;
+  };
+  const previews = (id: string) =>
+    Object.fromEntries(readArchive(library, Number(id))!.conversations.map((c) => [c.id, c.preview]));
+
+  it("no longer shows the exporter's placeholder for a chat that hasn't been opened", async () => {
+    const { id } = await store(library, endingInUnreadNotice(), "Viber");
+    const now = previews(id);
+    expect(now["viber:10"]).toBe("Call or notice");
+    // As the version before kept it: the placeholder as the line, the schema before this one
+    library.db.exec(
+      "UPDATE conversations SET preview = '[system message]' WHERE id = 'viber:10'; PRAGMA user_version = 3;",
+    );
+    const messages = library.db.query("SELECT * FROM messages ORDER BY archive_id, conversation_id, position").all();
+    const imports = library.db.query("SELECT * FROM imports").all();
+    library.close();
+
+    library = openLibrary(dataDir);
+
+    expect((library.db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(4);
+    // Every line is as a new import words it, before any conversation is read
+    expect(previews(id)).toEqual(now);
+    // The messages, the placeholder in them included, and the import log are as they were
+    expect(library.db.query("SELECT * FROM messages ORDER BY archive_id, conversation_id, position").all()).toEqual(messages);
+    expect(JSON.stringify(messages)).toContain("[system message]");
+    expect(library.db.query("SELECT * FROM imports").all()).toEqual(imports);
+  });
+
+  it("leaves alone a line that only reads like the placeholder", async () => {
+    // Someone typed it, in Viber and in Skype: their words stay
+    const typed = viberExport();
+    const group = typed.conversations.find((c) => c.id === "viber:20")!;
+    (group.messages[0] as unknown as { kind: string; text: string }).kind = "text";
+    (group.messages[0] as unknown as { kind: string; text: string }).text = "[system message]";
+    const viber = await store(library, typed, "Viber");
+    const skype = await store(library, skypeExport(5), "Skype");
+    expect(previews(viber.id)["viber:20"]).toBe("[system message]");
+    library.db.exec("UPDATE conversations SET preview = '[system message]' WHERE archive_id = " + skype.id);
+    library.db.exec("PRAGMA user_version = 3");
+    library.close();
+
+    library = openLibrary(dataDir);
+
+    expect(previews(viber.id)["viber:20"]).toBe("[system message]");
+    expect(new Set(Object.values(previews(skype.id)))).toEqual(new Set(["[system message]"]));
+  });
+});
+
 describe("storing and reading an archive", () => {
   it("gives back what the export says, without the messages", async () => {
     const data = skypeExport(50);

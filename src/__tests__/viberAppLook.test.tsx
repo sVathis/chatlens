@@ -228,6 +228,30 @@ describe("Viber messages on screen", () => {
     expect(call.textContent).toContain("Outgoing call");
     expect(call.querySelector("[data-call-direction]")?.getAttribute("aria-label")).toBe("Outgoing");
     expect(call.querySelector("[data-call-icon]")?.getAttribute("data-call-icon")).toBe("phone");
+    // Who it was with is a tooltip on Viber's words, which don't name them
+    expect(call.querySelector("abbr")?.getAttribute("title")).toBe("Call with: Alice Example");
+    expect(call.textContent).not.toContain("Alice Example");
+  });
+
+  it("show a call on its side with no arrow when the export doesn't say who rang", async () => {
+    await renderBubbles(DIRECT, (data) => {
+      Object.assign(data.chats.find((c) => c.id === 10)!.messages.find((m) => m.id === 113)!, { outgoing: true });
+    });
+    const call = bubble("113").querySelector<HTMLElement>("[data-viber-call]")!;
+    expect(call.getAttribute("data-call-side")).toBe("end");
+    expect(call.querySelector("[data-call-direction]")).toBeNull();
+    expect(call.textContent).toContain("Call with Alice Example");
+  });
+
+  it("show when a system message happened, to the second, under its text", async () => {
+    await renderBubbles(DIRECT);
+    const pill = bubble("115").querySelector<HTMLElement>("[data-center-pill]")!;
+    expect(pill.querySelector("[data-pill-text]")?.textContent).toBe("Call or notice — details not in this export");
+    const time = pill.querySelector("[data-pill-time]")!;
+    expect(time.textContent).toMatch(/^\d{1,2} [A-Z][a-z]+ \d{4}, \d{1,2}:\d\d:\d\d [AP]M$/);
+    expect(new Date(time.textContent!.replace(",", "")).getTime()).toBe(1700000840000);
+    // The weekday too, on hover
+    expect(pill.getAttribute("title")).toMatch(/day, .*\d{4}/);
   });
 
   it("find a call by what it says, and a message the exporter could not read by its note", () => {

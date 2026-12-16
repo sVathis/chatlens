@@ -128,6 +128,22 @@ const MIGRATIONS: string[] = [
     updated_at TEXT NOT NULL
   ) WITHOUT ROWID;
   `,
+  `
+  -- A list line is worked out when an export is imported and kept. Viber's adapter used
+  -- to give the exporter's own placeholder for a message it could not read; it now words
+  -- it itself (viberPreview). Lines kept from before are brought in step, only where the
+  -- newest message is such a one. The messages themselves are not touched.
+  UPDATE conversations SET preview = 'Call or notice'
+  WHERE preview = '[system message]'
+    AND archive_id IN (SELECT id FROM archives WHERE source = 'viber')
+    AND EXISTS (
+      SELECT 1 FROM messages m
+      WHERE m.archive_id = conversations.archive_id
+        AND m.conversation_id = conversations.id
+        AND m.position = 0
+        AND json_extract(m.body_json, '$.kind') = 'system'
+    );
+  `,
 ];
 
 /** Opens (and, the first time, creates) the database in a data folder. */

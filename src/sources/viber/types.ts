@@ -22,12 +22,17 @@ export interface ViberMedia {
  * an exporter that learns to write it needs no new ChatLens.
  */
 export interface ViberCall {
+  /** How long the two were connected, not how long it rang. */
   durationMs?: number;
   video?: boolean;
   missed?: boolean;
   /** Rang here too, and was answered on another of the owner's devices. */
   answeredElsewhere?: boolean;
-  /** Whether the other party rang the owner. Without it, `outgoing` says who rang. */
+  /**
+   * Whether the other party rang the owner. A call's `outgoing` is something else: the
+   * side of the chat Viber shows it on (an incoming call answered on another device is on
+   * the owner's side), so who rang is never worked out from it.
+   */
   incoming?: boolean;
 }
 

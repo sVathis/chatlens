@@ -31,12 +31,14 @@ const isNumber = (value: unknown): value is number =>
 const NO_TEXT = "[system message]";
 const UNREAD_NOTICE = "Call or notice";
 
-/** Whether the other party rang, when the export says who did. */
+/**
+ * Whether the other party rang, when the export says who did. The side a call is shown on
+ * (`outgoing`) doesn't say: Viber puts an incoming call answered on another device on the
+ * owner's side.
+ */
 function callDirection(message: ViberMsg): "incoming" | "outgoing" | undefined {
-  const call = message.call;
-  if (typeof call?.incoming === "boolean") return call.incoming ? "incoming" : "outgoing";
-  if (typeof call?.outgoing === "boolean") return call.outgoing ? "outgoing" : "incoming";
-  return undefined;
+  const incoming = message.call?.incoming;
+  return typeof incoming === "boolean" ? (incoming ? "incoming" : "outgoing") : undefined;
 }
 
 /**
@@ -55,9 +57,28 @@ function callLabel(message: ViberMsg): string {
     const kind = video ? "Video call" : "Call";
     label = message.peerName ? `${kind} with ${message.peerName}` : kind;
   }
-  // A call that was never answered has no length worth showing
-  const length = call?.durationMs ? formatDuration(call.durationMs) : "";
-  return length ? `${label} · ${length}` : label;
+  return label;
+}
+
+/** How long a call lasted. A missed call has no length, whatever the export gives for it. */
+function callLength(message: ViberMsg): string {
+  const call = message.call;
+  return call?.durationMs && call.missed !== true ? formatDuration(call.durationMs) : "";
+}
+
+const withLength = (label: string, length: string) => (length ? `${label} · ${length}` : label);
+
+/**
+ * A call as content. Viber's words for a call don't name the other party, who is then in
+ * a tooltip, so a call can still be found by who it was with.
+ */
+function callHtml(message: ViberMsg): string {
+  const label = callLabel(message);
+  const named = !message.peerName || label.includes(message.peerName);
+  const shown = named
+    ? escapeHtml(label)
+    : `<abbr title="Call with: ${escapeHtml(message.peerName ?? "")}">${escapeHtml(label)}</abbr>`;
+  return withLength(shown, callLength(message));
 }
 
 /** The content (HTML) of a message that has nothing to show but a note that it is missing. */
@@ -101,7 +122,7 @@ function processMessage(
   switch (message.kind) {
     case "call":
       shown.type = "call";
-      shown.content = escapeHtml(callLabel(message));
+      shown.content = callHtml(message);
       delete shown.quote;
       if (message.call) {
         const direction = callDirection(message);
@@ -229,7 +250,7 @@ export function viberPreview(message: ViberMsg | undefined): string {
   switch (message.kind) {
     case "call":
       return message.call
-        ? oneLine(`\u{1F4DE} ${callLabel(message)}`, PREVIEW_MAX_LENGTH)
+        ? oneLine(`\u{1F4DE} ${withLength(callLabel(message), callLength(message))}`, PREVIEW_MAX_LENGTH)
         : `${KIND_LABEL.call}${message.peerName ? ` ${message.peerName}` : ""}`;
     case "system":
       return message.text && message.text !== NO_TEXT

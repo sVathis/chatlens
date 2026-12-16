@@ -319,7 +319,7 @@ test("a call is shown as Viber shows it when the export says what it was, and ne
   chat.chats[0].messages = [
     text("alice", at(22, 6), "A synthetic message before the calls."),
     { id: 5001, timestamp: at(22, 10), authorId: 1, outgoing: true, kind: "system", text: "[system message]" },
-    { id: 5002, timestamp: at(22, 20), peerId: 2, kind: "call", outgoing: false, call: { missed: true } },
+    { id: 5002, timestamp: at(22, 20), peerId: 2, kind: "call", outgoing: false, call: { missed: true, incoming: true } },
     {
       id: 5003,
       timestamp: at(23, 47),
@@ -347,7 +347,20 @@ test("a call is shown as Viber shows it when the export says what it was, and ne
     // A call has no heart; the one message has
     await expect(page.locator("[data-viber-heart]")).toHaveCount(1);
     // The message the exporter could not read says so, in the middle
-    await expect(row(5001).locator("[data-center-pill]")).toHaveText("Call or notice — details not in this export");
+    await expect(row(5001).locator("[data-pill-text]")).toHaveText("Call or notice — details not in this export");
+    // With when it happened, whole inside its pill
+    await expect(row(5001).locator("[data-pill-time]")).toHaveText("24 May 2023, 10:10:00 PM");
+    const pill = await row(5001).locator("[data-center-pill]").evaluate((box) => {
+      const outer = box.getBoundingClientRect();
+      return [...box.querySelectorAll("[data-pill-time] .date-time-part")].map((part) => {
+        const rect = part.getBoundingClientRect();
+        return rect.width > 0 && rect.left >= outer.left && rect.right <= outer.right;
+      });
+    });
+    expect(pill).toEqual([true, true]);
+    // Viber's words don't name the other person, who is in a tooltip, with no line under them
+    await expect(answered.locator("abbr")).toHaveAttribute("title", "Call with: Alice Example");
+    await expect(answered.locator("abbr")).toHaveCSS("text-decoration-line", "none");
     await expect(page.getByText("[system message]")).toHaveCount(0);
 
     // Mine at the right of the chat, the other person's at the left, both inside it,

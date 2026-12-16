@@ -178,7 +178,7 @@ describe("Viber messages on screen", () => {
     expect(bubble("111").querySelector("[data-contact-number]")?.textContent).toBe("+10000000005");
 
     expect(bubble("113").textContent).toContain("Call with Alice Example");
-    expect(bubble("115").textContent).toBe("Call or notice — details not in this export");
+    expect(bubble("115").textContent).toContain("Call or notice — details not in this export");
   });
 
   it("does not let message text run anything", async () => {

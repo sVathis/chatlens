@@ -101,16 +101,23 @@ function HeartButton() {
   );
 }
 
-/** A system message, notice or date: a small grey pill in the middle of the chat. */
+/**
+ * A system message or notice: a small grey pill in the middle of the chat, with its date
+ * and time under its text. Viber shows none there, but each entry of an archive says when
+ * it happened, and most of all one whose meaning the export doesn't give.
+ */
 function CenterPill({
   copyLink,
   html,
+  timestamp,
   reactions,
 }: {
   copyLink: React.ReactNode;
   html: string;
+  timestamp: string;
   reactions?: Reaction[];
 }) {
+  const time = formatViberDateTime(timestamp);
   return (
     <Box ta="center" py={10} px={16} style={{ fontFamily: VIBER_FONT }}>
       <Box
@@ -120,14 +127,21 @@ function CenterPill({
         py={5}
         maw="80%"
         data-center-pill
-        style={{ borderRadius: 999, background: "light-dark(rgba(0, 0, 0, 0.06), rgba(255, 255, 255, 0.08))" }}
+        title={formatViberFullTime(timestamp)}
+        style={{ borderRadius: 16, background: "light-dark(rgba(0, 0, 0, 0.06), rgba(255, 255, 255, 0.08))" }}
       >
         <Text
           size="xs"
           fw={500}
+          data-pill-text
           style={{ color: VIBER_META_COLOR }}
           dangerouslySetInnerHTML={{ __html: html }}
         />
+        {time && (
+          <Text fz={11} lh="16px" data-pill-time style={{ color: VIBER_META_COLOR }}>
+            <DateTimeText text={time} />
+          </Text>
+        )}
         {copyLink}
       </Box>
       {reactions && <ReactionChips reactions={reactions} />}
@@ -261,7 +275,14 @@ export function ViberMessageBubble({
   const avatarKey = usePersonAvatarKey(message.from);
 
   if (message.type === "system" || message.type === "notice") {
-    return <CenterPill html={highlighted} copyLink={copyLink("end")} reactions={message.reactions} />;
+    return (
+      <CenterPill
+        html={highlighted}
+        timestamp={message.timestamp}
+        copyLink={copyLink("end")}
+        reactions={message.reactions}
+      />
+    );
   }
   if (message.type === "call") {
     return (
