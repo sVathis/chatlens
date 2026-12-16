@@ -1,8 +1,10 @@
 import { Alert, Button, Center, Code, Stack, Text } from "@mantine/core";
 import { IconAlertCircle, IconExternalLink, IconLink } from "@tabler/icons-react";
-import { useCallback } from "react";
+import { useCallback, useEffect } from "react";
 import { FileUpload } from "../Upload/FileUpload";
 import { useMessageStore, useExportData } from "../../store/messageStore";
+import { useLibraryBusy, useLibraryStore } from "../../store/libraryStore";
+import { ArchiveSwitchNotice, LibraryNotice } from "./LibraryStart";
 import type { ChatExport } from "../../model/chat";
 import { MessageView } from "../Message/MessageView";
 import { useDeepLinkNavigation } from "../../hooks/useDeepLinkNavigation";
@@ -16,6 +18,14 @@ export function MainContent() {
 	const setNavigationError = useMessageStore((state) => state.setNavigationError);
 	const unloadExport = useMessageStore((state) => state.unloadExport);
 	const { forwardedTarget, exportCopy, approvalRequest } = useDeepLinkNavigation();
+	const libraryBusy = useLibraryBusy();
+	const archiveId = useMessageStore((state) => state.archiveId);
+
+	// After the URL's link has been applied (above), so the library opens the archive it
+	// points into. Does nothing without a server.
+	useEffect(() => {
+		void useLibraryStore.getState().start();
+	}, []);
 
 	const handleFileProcessed = useCallback((data: ChatExport) => {
 		setExportData(data);
@@ -64,22 +74,36 @@ export function MainContent() {
 		) : null;
 
 		return (
+			libraryBusy ? (
+				<Center h="100%">
+					<LibraryNotice />
+				</Center>
+			) : (
 			<Center h="100%" style={{ overflow: "auto" }}>
 				<Stack gap="md" py="md">
 					{errorAlert}
 					<FileUpload
 						onFileProcessed={handleFileProcessed}
-						notice={notice}
+						notice={
+							<>
+								<LibraryNotice />
+								{notice}
+							</>
+						}
 					/>
 				</Stack>
 			</Center>
+			)
 		);
 	}
 
 	return (
 		<Stack h="100%" gap={0} style={{ overflow: "auto" }}>
 			{errorAlert}
-			<MessageView />
+			<ArchiveSwitchNotice />
+			{/* A new view for each archive: nothing about a conversation (what was processed,
+			    a search, the gallery) carries over to the same conversation in another one */}
+			<MessageView key={archiveId} />
 			<ExportApprovalDialog request={approvalRequest} />
 		</Stack>
 	);

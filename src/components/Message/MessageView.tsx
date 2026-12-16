@@ -1,4 +1,4 @@
-import { Stack, Text, Box, Alert, Center, Group, Loader, Paper } from "@mantine/core";
+import { Stack, Text, Box, Alert, Button, Center, Group, Loader, Paper } from "@mantine/core";
 import { IconInfoCircle } from "@tabler/icons-react";
 import {
   useRef,
@@ -61,6 +61,8 @@ export function MessageView() {
     getProcessedMessages,
   } = useMessageStore();
   const exportData = useExportData();
+  const conversationError = useMessageStore((state) => state.conversationError);
+  const selectConversation = useMessageStore((state) => state.selectConversation);
   const mediaFiles = useMediaFiles();
   const source = useSource();
   const look = useLook();
@@ -487,6 +489,36 @@ export function MessageView() {
             Select a conversation to view messages
           </Text>
         </Stack>
+      </Stack>
+    );
+  }
+
+  // A library archive reads a conversation's messages when it is opened
+  if (conversation.pending) {
+    return (
+      <Stack align="center" justify="center" h="100%" style={EMPTY_STATE_STYLE} data-conversation-pending>
+        {conversationError?.conversationId === conversation.id ? (
+          <Alert color="red" variant="light" title="Couldn't read this conversation">
+            <Stack gap="xs" align="flex-start">
+              <Text size="sm">{conversationError.message}</Text>
+              <Button
+                size="xs"
+                variant="light"
+                color="red"
+                onClick={() => selectConversation(conversation.id)}
+              >
+                Try again
+              </Button>
+            </Stack>
+          </Alert>
+        ) : (
+          <Stack align="center" gap="md">
+            <Loader size="sm" />
+            <Text c="dimmed" ta="center">
+              Reading {conversation.pending.messageCount.toLocaleString()} messages…
+            </Text>
+          </Stack>
+        )}
       </Stack>
     );
   }

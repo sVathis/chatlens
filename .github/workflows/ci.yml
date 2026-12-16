@@ -55,6 +55,10 @@ jobs:
       - name: Unit tests (vitest)
         run: bun run test
 
+      # The server library's tests run in Bun itself: they use its SQLite and file APIs
+      - name: Server tests (bun test)
+        run: bun run test:server
+
       - name: Build
         run: bun run build
 

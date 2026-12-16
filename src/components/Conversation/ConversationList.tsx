@@ -5,6 +5,7 @@ import {
   useConversations,
   useSelectedConversationId,
   useExportData,
+  messageCountOf,
 } from "../../store/messageStore";
 import { useOpenConversation } from "../../hooks/useDeepLinkNavigation";
 import { useSource } from "../../hooks/useSource";
@@ -35,8 +36,11 @@ const ConversationItem = memo(function ConversationItem({
 }) {
 	const look = useLook();
 	const exportData = useExportData();
-	const messageCount = conversation.messages.length;
-	const preview = source.preview(conversation.messages, ownerId);
+	const messageCount = messageCountOf(conversation);
+	// Until the messages have been read, the archive's own line about the newest one
+	const preview = conversation.pending
+		? conversation.pending.preview
+		: source.preview(conversation.messages, ownerId);
 	const label = conversationLabel(conversation);
 	const handleClick = () => onSelect(conversation.id);
 

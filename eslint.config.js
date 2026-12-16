@@ -31,4 +31,9 @@ export default tseslint.config(
     files: ['e2e/**/*.ts', 'playwright.config.ts'],
     languageOptions: { globals: globals.node },
   },
+  {
+    // The server runs in Bun
+    files: ['server/**/*.ts'],
+    languageOptions: { globals: { ...globals.node, Bun: 'readonly' } },
+  },
 )

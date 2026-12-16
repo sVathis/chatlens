@@ -30,3 +30,6 @@ __pycache__/
 # Playwright
 test-results/
 playwright-report/
+
+# The server library (bun run server)
+/data/

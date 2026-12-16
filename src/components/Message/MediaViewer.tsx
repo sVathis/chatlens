@@ -53,10 +53,14 @@ function MediaThumbnail({
 
     const files = mediaFiles;
     thumbnailLoadedRef.current = false;
+    // Set when this thumbnail is for another file by now, or gone: whatever is still on
+    // its way is dropped, so a slow answer never puts one file's picture on another
+    let cancelled = false;
 
     async function loadThumbnail() {
       try {
         const type = await media.getType(mediaId, files);
+        if (cancelled) return;
         setMediaType(type);
 
         let url: string | null = null;
@@ -86,6 +90,11 @@ function MediaThumbnail({
           }
         }
 
+        if (cancelled) {
+          // Made too late to be shown: let it go at once
+          revokeObjectUrl(url, false);
+          return;
+        }
         if (url) {
           urlRef.current = url;
           setThumbnailUrl(url);
@@ -101,6 +110,7 @@ function MediaThumbnail({
     loadThumbnail();
 
     return () => {
+      cancelled = true;
       const url = urlRef.current;
       if (url) {
         revokeObjectUrl(url, thumbnailLoadedRef.current);
@@ -272,6 +282,10 @@ export function MediaViewer({
   useEffect(() => {
     if (!opened || !mediaId) return;
 
+    // Set once the viewer has moved on to another file (or closed). A file that arrives
+    // after that is dropped: it must never be shown as the one the viewer is on now.
+    let cancelled = false;
+
     async function loadMedia() {
       if (!mediaFiles) {
         console.error("[MediaViewer] No media files available:", {
@@ -295,10 +309,16 @@ export function MediaViewer({
           }
         } else {
           const meta = await media.getMetadata(mediaId, mediaFiles);
-          if (meta) setMetadata(meta);
+          if (cancelled) return;
+          // Also when there is none, so the previous file's name doesn't stay on this one
+          setMetadata(meta);
 
           try {
             const url = await media.createUrl(mediaId, mediaFiles);
+            if (cancelled) {
+              revokeObjectUrl(url, false);
+              return;
+            }
 
             if (url) {
               if (createdUrlRef.current) {
@@ -313,6 +333,7 @@ export function MediaViewer({
               setError("Media file not found");
             }
           } catch (error) {
+            if (cancelled) return;
             console.error("[MediaViewer] Failed to create media URL:", {
               error,
               mediaId,
@@ -323,6 +344,7 @@ export function MediaViewer({
 
         try {
           const type = await media.getType(mediaId, mediaFiles);
+          if (cancelled) return;
           setMediaType(type);
         } catch (error) {
           console.error("[MediaViewer] Failed to get media type:", {
@@ -336,15 +358,17 @@ export function MediaViewer({
           mediaId,
           hasMediaFiles: !!mediaFiles,
         });
-        setError("Failed to load media");
+        if (!cancelled) setError("Failed to load media");
       } finally {
-        setIsLoading(false);
+        // The load that replaced this one says when loading is over
+        if (!cancelled) setIsLoading(false);
       }
     }
 
     loadMedia();
 
     return () => {
+      cancelled = true;
       if (createdUrlRef.current && !initialMediaUrl) {
         revokeObjectUrl(createdUrlRef.current, true);
         createdUrlRef.current = null;

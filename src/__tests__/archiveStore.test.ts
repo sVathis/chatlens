@@ -55,12 +55,14 @@ describe("the in-memory archive store", () => {
     const { chatExport } = createSyntheticExport(COUNT);
     const { id } = archives.add(chatExport);
 
-    const listed = await archives.listConversations(id);
+    const { conversations: listed, archive } = await archives.openArchive(id);
 
+    expect(archive.id).toBe(id);
     expect(listed.map((c) => c.id)).toEqual(chatExport.conversations.map((c) => c.id));
     for (const [index, summary] of listed.entries()) {
       const conversation = chatExport.conversations[index];
       expect(summary).not.toHaveProperty("messages");
+      expect(summary).not.toHaveProperty("reactions");
       expect(summary.title).toBe(conversation.title);
       expect(summary.lastActivity).toBe(conversation.lastActivity);
       expect(summary.messageCount).toBe(conversation.messages.length);
@@ -75,21 +77,48 @@ describe("the in-memory archive store", () => {
     const { chatExport } = createSyntheticExport(COUNT);
     const { id } = archives.add(chatExport);
 
-    const messages = await archives.loadMessages(id, CONVERSATION_ID);
+    const { messages, reactions } = await archives.loadConversation(id, CONVERSATION_ID);
 
     // The same objects: message and conversation IDs are what deep links point at
     expect(messages).toBe(chatExport.conversations.find((c) => c.id === CONVERSATION_ID)!.messages);
     expect(messages).toHaveLength(COUNT);
-    expect(await archives.loadMessages(id, EMPTY_ID)).toEqual([]);
+    expect(reactions).toBeUndefined();
+    expect((await archives.loadConversation(id, EMPTY_ID)).messages).toEqual([]);
+  });
+
+  it("gives a conversation's reactions with its messages, not with the list", async () => {
+    const archives = new MemoryArchiveStore();
+    const { chatExport } = createSyntheticExport(COUNT);
+    const reactions = { "1600000001000": [{ emoji: "👍", count: 1 }] };
+    const { id } = archives.add({
+      ...chatExport,
+      conversations: chatExport.conversations.map((c) =>
+        c.id === CONVERSATION_ID ? { ...c, reactions } : c,
+      ),
+    });
+
+    expect((await archives.loadConversation(id, CONVERSATION_ID)).reactions).toBe(reactions);
+    for (const summary of (await archives.openArchive(id)).conversations) {
+      expect(summary).not.toHaveProperty("reactions");
+    }
   });
 
   it("lists the people the export names, or nobody", async () => {
     const archives = new MemoryArchiveStore();
     const { chatExport } = createSyntheticExport(COUNT);
     const people = { [OWNER_ID]: { name: "Synthetic Owner" } };
+    const peopleOf = async (id: string) => (await archives.openArchive(id)).people;
 
-    expect(await archives.listPeople(archives.add({ ...chatExport, people }).id)).toBe(people);
-    expect(await archives.listPeople(archives.add({ ...chatExport, people: undefined }).id)).toEqual({});
+    expect(await peopleOf(archives.add({ ...chatExport, people }).id)).toBe(people);
+    expect(await peopleOf(archives.add({ ...chatExport, people: undefined }).id)).toEqual({});
+  });
+
+  it("finds the archives that have a conversation", async () => {
+    const archives = new MemoryArchiveStore();
+    const { id } = archives.add(createSyntheticExport(COUNT).chatExport);
+
+    expect((await archives.listArchives({ conversationId: CONVERSATION_ID })).map((a) => a.id)).toEqual([id]);
+    expect(await archives.listArchives({ conversationId: "8:nobody" })).toEqual([]);
   });
 
   it("gives an archive's attachments, and none for a lone JSON file", () => {
@@ -106,10 +135,9 @@ describe("the in-memory archive store", () => {
     const archives = new MemoryArchiveStore();
     const { id } = archives.add(createSyntheticExport(COUNT).chatExport);
 
-    await expect(archives.listConversations("memory:unknown")).rejects.toThrow(/not loaded/);
-    await expect(archives.listPeople("memory:unknown")).rejects.toThrow(/not loaded/);
-    await expect(archives.loadMessages("memory:unknown", CONVERSATION_ID)).rejects.toThrow(/not loaded/);
-    await expect(archives.loadMessages(id, "8:nobody")).rejects.toThrow(/is not in archive/);
+    await expect(archives.openArchive("memory:unknown")).rejects.toThrow(/not loaded/);
+    await expect(archives.loadConversation("memory:unknown", CONVERSATION_ID)).rejects.toThrow(/not loaded/);
+    await expect(archives.loadConversation(id, "8:nobody")).rejects.toThrow(/is not in archive/);
   });
 
   it("forgets a removed export, and only that one", async () => {
@@ -122,8 +150,8 @@ describe("the in-memory archive store", () => {
     archives.remove("memory:unknown");
 
     expect(await archives.listArchives()).toEqual([second]);
-    await expect(archives.listConversations(first.id)).rejects.toThrow(/not loaded/);
-    expect(await archives.loadMessages(second.id, GROUP_CONVERSATION_ID)).toHaveLength(120);
+    await expect(archives.openArchive(first.id)).rejects.toThrow(/not loaded/);
+    expect((await archives.loadConversation(second.id, GROUP_CONVERSATION_ID)).messages).toHaveLength(120);
   });
 });
 
@@ -187,21 +215,24 @@ describe("an uploaded export while a server library is the active backend", () =
   /** A stand-in for the server backend: it holds one archive and none of the uploads. */
   function serverStore() {
     const asked: string[] = [];
+    const released: string[] = [];
     const notHere = (archiveId: string) =>
       Promise.reject(new Error(`The server has no archive "${archiveId}".`));
     const backend: ArchiveStore = {
       kind: "server",
       listArchives: async () => [],
-      listPeople: notHere,
-      listConversations: notHere,
-      loadMessages: notHere,
+      openArchive: notHere,
+      loadConversation: notHere,
+      release: (archiveId) => {
+        released.push(archiveId);
+      },
       media: (archiveId) => {
         asked.push(archiveId);
         return archiveId === SERVER_ARCHIVE ? serverFiles : undefined;
       },
       avatars: memoryArchives.avatars,
     };
-    return { backend, asked };
+    return { backend, asked, released };
   }
 
   /** What useMediaFiles gives a component, for the archive on screen. */
@@ -244,19 +275,36 @@ describe("an uploaded export while a server library is the active backend", () =
   });
 
   it("can still be read whole, and is let go of as before", async () => {
-    setArchiveStore(serverStore().backend);
+    const { backend, released } = serverStore();
+    setArchiveStore(backend);
     store().setExportData(createSyntheticExport(COUNT).chatExport);
     const archiveId = store().archiveId!;
 
     const owner = getStoreForArchive(archiveId);
-    expect(await owner.loadMessages(archiveId, CONVERSATION_ID)).toHaveLength(COUNT);
-    expect((await owner.listConversations(archiveId)).length).toBe(3);
+    expect((await owner.loadConversation(archiveId, CONVERSATION_ID)).messages).toHaveLength(COUNT);
+    expect((await owner.openArchive(archiveId)).conversations.length).toBe(3);
 
     store().unloadExport();
 
     // Still the in-memory store's to answer for, which now has nothing
     expect(getStoreForArchive(archiveId)).toBe(memoryArchives);
     expect(getStoreForArchive(archiveId).media(archiveId)).toBeUndefined();
+    // Letting go of an upload is the in-memory store's business too
+    expect(released).toEqual([]);
+  });
+
+  it("finds an upload by a message it has, not only by a conversation", async () => {
+    const { chatExport } = createSyntheticExport(COUNT);
+    const archives = new MemoryArchiveStore();
+    const { id } = archives.add(chatExport);
+    const present = chatExport.conversations.find((c) => c.id === CONVERSATION_ID)!.messages[3].id;
+
+    const having = (messageId: string) =>
+      archives.listArchives({ conversationId: CONVERSATION_ID, messageId });
+    expect((await having(present)).map((a) => a.id)).toEqual([id]);
+    expect(await having("no-such-message")).toEqual([]);
+    // A message is only looked for in its own conversation
+    expect(await archives.listArchives({ conversationId: "8:nobody", messageId: present })).toEqual([]);
   });
 
   it("leaves the server's own archives to the server", () => {

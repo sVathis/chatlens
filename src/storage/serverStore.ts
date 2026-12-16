@@ -1,0 +1,152 @@
+import type { MediaFiles, RemoteMediaFile } from "../model/chat";
+import { browserAvatars } from "./browserAvatars";
+import {
+  MEMORY_ARCHIVE_PREFIX,
+  type ArchiveFilter,
+  type ArchiveStore,
+  type ArchiveSummary,
+  type ConversationContents,
+  type OpenedArchive,
+} from "./types";
+
+/** What a ChatLens server answers on `api/health` (server/http.ts). */
+const HEALTH = { app: "chatlens", api: 1 };
+/** A page that isn't on a ChatLens server shouldn't wait long to find that out. */
+const HEALTH_TIMEOUT_MS = 2000;
+
+type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
+
+/**
+ * The library a ChatLens server keeps: archives are listed and read over its API, a
+ * conversation's messages only when it is opened, and media straight from its URLs.
+ */
+export class ServerArchiveStore implements ArchiveStore {
+  readonly kind = "server";
+  // Contact pictures stay in this browser for now
+  readonly avatars = browserAvatars;
+
+  private mediaByArchive = new Map<string, MediaFiles>();
+
+  /** `apiBase` is where the API is, ending in a slash: "/api/" on the server itself. */
+  constructor(
+    private apiBase: string,
+    private fetchFn: Fetch = (input, init) => fetch(input, init),
+  ) {}
+
+  private async read<T>(path: string): Promise<T> {
+    const response = await this.fetchFn(this.apiBase + path, {
+      headers: { Accept: "application/json" },
+    });
+    if (!response.ok) {
+      throw new Error(
+        response.status === 404
+          ? "The library no longer has this."
+          : `The library server answered ${response.status}.`,
+      );
+    }
+    return (await response.json()) as T;
+  }
+
+  listArchives(filter?: ArchiveFilter): Promise<ArchiveSummary[]> {
+    let query = "";
+    if (filter?.conversationId !== undefined) {
+      query = `?conversation=${encodeURIComponent(filter.conversationId)}`;
+      if (filter.messageId !== undefined) query += `&message=${encodeURIComponent(filter.messageId)}`;
+    }
+    return this.read<ArchiveSummary[]>(`archives${query}`);
+  }
+
+  /** Forgets which media an archive has; opening it again asks the server anew. */
+  release(archiveId: string): void {
+    this.mediaByArchive.delete(archiveId);
+  }
+
+  async openArchive(archiveId: string): Promise<OpenedArchive> {
+    const { mediaKeys, ...opened } = await this.read<OpenedArchive & { mediaKeys: string[] }>(
+      `archives/${archivePath(archiveId)}`,
+    );
+    this.mediaByArchive.set(
+      archiveId,
+      remoteMedia(mediaKeys, this.apiBase + `archives/${archivePath(archiveId)}/media`, this.fetchFn),
+    );
+    return opened;
+  }
+
+  async loadConversation(archiveId: string, conversationId: string): Promise<ConversationContents> {
+    return this.read<ConversationContents>(
+      `archives/${archivePath(archiveId)}/conversation?id=${encodeURIComponent(conversationId)}`,
+    );
+  }
+
+  media(archiveId: string): MediaFiles | undefined {
+    return this.mediaByArchive.get(archiveId);
+  }
+}
+
+/** A server archive's ID as part of a URL. An upload's ID never gets this far. */
+function archivePath(archiveId: string): string {
+  if (archiveId.startsWith(MEMORY_ARCHIVE_PREFIX)) {
+    throw new Error(`Archive "${archiveId}" is an upload, not in the library.`);
+  }
+  return encodeURIComponent(archiveId);
+}
+
+/**
+ * An archive's media on the server. Which files it has is known up front (the adapters ask
+ * as they build a conversation), and a file is only fetched when something shows it.
+ */
+function remoteMedia(keys: string[], mediaUrl: string, fetchFn: Fetch): MediaFiles {
+  const known = new Set(keys);
+  const files = new Map<string, RemoteMediaFile>();
+
+  return {
+    has: (key) => known.has(key),
+    get(key) {
+      if (!known.has(key)) return undefined;
+      let file = files.get(key);
+      if (!file) {
+        const url = `${mediaUrl}?key=${encodeURIComponent(key)}`;
+        // Read once: the adapters ask for the same small file (Skype's metadata) several
+        // times while showing one attachment
+        let text: Promise<string> | undefined;
+        file = {
+          url,
+          text: () =>
+            (text ??= fetchFn(url)
+              .then((response) => {
+                if (!response.ok) throw new Error(`The library server answered ${response.status}.`);
+                return response.text();
+              })
+              .catch((error) => {
+                // A failure isn't kept, so the next read tries again
+                text = undefined;
+                throw error;
+              })),
+        };
+        files.set(key, file);
+      }
+      return file;
+    },
+  };
+}
+
+/**
+ * Whether a ChatLens server answers at `apiBase`. Anything else there (a static host's
+ * 404, a dev server's own page, nothing at all) means there is none.
+ */
+export async function hasServer(
+  apiBase: string,
+  fetchFn: Fetch = (input, init) => fetch(input, init),
+): Promise<boolean> {
+  try {
+    const response = await fetchFn(`${apiBase}health`, {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(HEALTH_TIMEOUT_MS),
+    });
+    if (!response.ok) return false;
+    const answer = (await response.json()) as Partial<typeof HEALTH> | null;
+    return answer?.app === HEALTH.app && answer.api === HEALTH.api;
+  } catch {
+    return false;
+  }
+}
