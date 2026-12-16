@@ -127,15 +127,19 @@ export function storeArchive(library: Library, input: ArchiveToStore): ArchiveSu
 
       const media = input.media ?? [];
       if (media.length > 0) {
-        archiveDir = join(mediaDir, String(archiveId));
-        mkdirSync(archiveDir);
+        const targetDir = join(mediaDir, String(archiveId));
+        // Fails if the folder is already there (left by an interrupted run, or restored
+        // from a backup): that one isn't this archive's, so it is not written into
+        mkdirSync(targetDir);
+        // Only now is it ours to remove, should anything below fail
+        archiveDir = targetDir;
         const addMedia = db.query(
           "INSERT INTO media (archive_id, key, path, size) VALUES (?, ?, ?, ?)",
         );
         media.forEach(({ key, file }, index) => {
           const name = storedName(index, key);
           // Never over a file that is already there
-          copyFileSync(file, join(archiveDir!, name), constants.COPYFILE_EXCL);
+          copyFileSync(file, join(targetDir, name), constants.COPYFILE_EXCL);
           addMedia.run(archiveId, key, `${archiveId}/${name}`, statSync(file).size);
         });
       }
@@ -148,19 +152,37 @@ export function storeArchive(library: Library, input: ArchiveToStore): ArchiveSu
   }
 }
 
-/** The archives, most recently changed first; or only those with a given conversation. */
-export function listArchives(library: Library, conversationId?: string): ArchiveSummary[] {
+/**
+ * The archives, most recently changed first; or only those with a given conversation; or,
+ * with a message ID too, only those that have that message in that conversation. Two
+ * exports of one account share conversations but not every message, so a link is looked
+ * for by its message.
+ */
+export function listArchives(
+  library: Library,
+  conversationId?: string,
+  messageId?: string,
+): ArchiveSummary[] {
   const columns = "id, source, owner_id, label, exported_at";
+  const order = "ORDER BY updated_at DESC, id DESC";
+  const { db } = library;
   const rows = (
     conversationId === undefined
-      ? library.db.query(`SELECT ${columns} FROM archives ORDER BY updated_at DESC, id DESC`).all()
-      : library.db
-          .query(
-            `SELECT ${columns} FROM archives
-             WHERE id IN (SELECT archive_id FROM conversations WHERE id = ?)
-             ORDER BY updated_at DESC, id DESC`,
-          )
-          .all(conversationId)
+      ? db.query(`SELECT ${columns} FROM archives ${order}`).all()
+      : messageId === undefined
+        ? db
+            .query(
+              `SELECT ${columns} FROM archives
+               WHERE id IN (SELECT archive_id FROM conversations WHERE id = ?) ${order}`,
+            )
+            .all(conversationId)
+        : db
+            .query(
+              `SELECT ${columns} FROM archives
+               WHERE id IN (SELECT archive_id FROM messages WHERE conversation_id = ? AND id = ?)
+               ${order}`,
+            )
+            .all(conversationId, messageId)
   ) as ArchiveRow[];
   return rows.map(toSummary);
 }

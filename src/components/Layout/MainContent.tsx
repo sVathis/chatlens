@@ -4,7 +4,7 @@ import { useCallback, useEffect } from "react";
 import { FileUpload } from "../Upload/FileUpload";
 import { useMessageStore, useExportData } from "../../store/messageStore";
 import { useLibraryBusy, useLibraryStore } from "../../store/libraryStore";
-import { LibraryNotice } from "./LibraryStart";
+import { ArchiveSwitchNotice, LibraryNotice } from "./LibraryStart";
 import type { ChatExport } from "../../model/chat";
 import { MessageView } from "../Message/MessageView";
 import { useDeepLinkNavigation } from "../../hooks/useDeepLinkNavigation";
@@ -19,6 +19,7 @@ export function MainContent() {
 	const unloadExport = useMessageStore((state) => state.unloadExport);
 	const { forwardedTarget, exportCopy, approvalRequest } = useDeepLinkNavigation();
 	const libraryBusy = useLibraryBusy();
+	const archiveId = useMessageStore((state) => state.archiveId);
 
 	// After the URL's link has been applied (above), so the library opens the archive it
 	// points into. Does nothing without a server.
@@ -99,7 +100,10 @@ export function MainContent() {
 	return (
 		<Stack h="100%" gap={0} style={{ overflow: "auto" }}>
 			{errorAlert}
-			<MessageView />
+			<ArchiveSwitchNotice />
+			{/* A new view for each archive: nothing about a conversation (what was processed,
+			    a search, the gallery) carries over to the same conversation in another one */}
+			<MessageView key={archiveId} />
 			<ExportApprovalDialog request={approvalRequest} />
 		</Stack>
 	);

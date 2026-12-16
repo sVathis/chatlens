@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import type { ChatConversation, ChatExport } from "../model/chat";
-import { MEMORY_ARCHIVE_PREFIX, getStoreForArchive, memoryArchives } from "../storage";
+import { getStoreForArchive, memoryArchives } from "../storage";
 import type { ProcessedMessage } from "../types/messages";
 import { debugLog } from "../utils/debug";
 import type { DeepLinkTarget } from "../utils/deepLink";
@@ -45,7 +45,12 @@ interface MessageStore {
   archiveId: string | null;
   /** An archive is being read from the archive store (see openArchive). */
   archiveOpening: boolean;
-  /** Why the archive last asked for couldn't be opened. */
+  /** The archive last asked for: the one being opened, or the one that couldn't be. */
+  archiveAsked: string | null;
+  /**
+   * Why the archive last asked for couldn't be opened. Whatever was on screen before
+   * stays there.
+   */
   archiveError: string | null;
   /** The conversation whose messages couldn't be read, and why. */
   conversationError: { conversationId: string; message: string } | null;
@@ -179,9 +184,12 @@ let opening = 0;
 /** The conversations being read now, so none is asked for twice. */
 const reading = new Set<string>();
 
-/** Lets go of an upload that is no longer shown. A library archive stays where it is. */
+/**
+ * Tells the archive's store it is no longer shown: an upload is let go of, and what was
+ * remembered about a library archive's media is forgotten. The library keeps the archive.
+ */
 function release(archiveId: string | null) {
-  if (archiveId?.startsWith(MEMORY_ARCHIVE_PREFIX)) memoryArchives.remove(archiveId);
+  if (archiveId) getStoreForArchive(archiveId).release(archiveId);
 }
 
 /** How many messages a conversation has, read or not. */
@@ -242,6 +250,7 @@ export const useMessageStore = create<MessageStore>((set, get) => ({
   exportData: null,
   archiveId: null,
   archiveOpening: false,
+  archiveAsked: null,
   archiveError: null,
   conversationError: null,
   swappedRoles: {},
@@ -261,7 +270,7 @@ export const useMessageStore = create<MessageStore>((set, get) => ({
 
   openArchive: async (archiveId) => {
     const ticket = ++opening;
-    set({ archiveOpening: true, archiveError: null });
+    set({ archiveOpening: true, archiveAsked: archiveId, archiveError: null });
     try {
       const opened = await getStoreForArchive(archiveId).openArchive(archiveId);
       // Another archive (or an upload) was asked for meanwhile
@@ -373,6 +382,7 @@ export const useMessageStore = create<MessageStore>((set, get) => ({
       exportData: null,
       archiveId: null,
       archiveOpening: false,
+      archiveAsked: null,
       archiveError: null,
       conversationError: null,
       conversations: [],

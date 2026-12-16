@@ -45,6 +45,7 @@ function serve(entries: Record<string, RemoteMediaFile>) {
     listArchives: async () => [],
     openArchive: notHere,
     loadConversation: notHere,
+    release: () => {},
     media: (archiveId) => (archiveId === ARCHIVE ? files : undefined),
     avatars: memoryArchives.avatars,
   };

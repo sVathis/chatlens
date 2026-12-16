@@ -292,7 +292,8 @@ How it behaves:
 
 - When the page is served by a ChatLens server, it opens the library instead of the upload screen: the most recently changed archive, or the one a link points into. With several archives, a picker above the conversation list switches between them.
 - An archive's conversations are listed at once; a conversation's messages are read when you open it. Pictures, videos and files are shown straight from the server.
-- Links (`#conversationId=…&messageId=…`) are unchanged, and need no export to be loaded first: any tab opens them from the library. If the linked conversation is in another archive, ChatLens switches to it.
+- Links (`#conversationId=…&messageId=…`) are unchanged, and need no export to be loaded first: any tab opens them from the library. ChatLens opens the archive that has the linked message, which matters when two exports of the same account share a conversation but not every message, and switches archives for a later link if it has to.
+- Choosing an archive in the picker comes before any link: the link is dropped from the address bar and the chosen archive stays on screen. If an archive can't be opened, the one you were looking at stays and a notice offers to try again.
 - The GitHub Pages site, and `bun run dev` on its own, have no server and work exactly as before.
 
 ## 🧩 How the code is organised

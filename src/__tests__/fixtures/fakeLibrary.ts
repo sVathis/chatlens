@@ -47,10 +47,17 @@ export function fakeLibrary(archives: FakeArchive[]): FakeLibrary {
 
     if (path.length === 1) {
       const wanted = url.searchParams.get("conversation");
+      const message = url.searchParams.get("message");
+      const has = (data: ChatExport) => {
+        if (wanted === null) return true;
+        const conversation = data.conversations.find((c) => c.id === wanted);
+        if (!conversation) return false;
+        return message === null || conversation.messages.some((m) => m.id === message);
+      };
       return json(
         archives
           .map((_, index) => index)
-          .filter((i) => wanted === null || archives[i].data.conversations.some((c) => c.id === wanted))
+          .filter((i) => has(archives[i].data))
           .reverse()
           .map(summaryOf),
       );

@@ -156,7 +156,85 @@ describe("storing and reading an archive", () => {
   });
 });
 
+describe("two exports of the same account", () => {
+  /** The export with one message of the main conversation left out, as a later one may be. */
+  function without(data: ChatExport, messageId: string): ChatExport {
+    return {
+      ...data,
+      conversations: data.conversations.map((c) =>
+        c.id === CONVERSATION_ID ? { ...c, messages: c.messages.filter((m) => m.id !== messageId) } : c,
+      ),
+    };
+  }
+
+  it("are told apart by the messages they have, not only by their conversations", async () => {
+    const data = skypeExport(60);
+    const messages = data.conversations.find((c) => c.id === CONVERSATION_ID)!.messages;
+    const onlyInOlder = messages[20].id;
+    const inBoth = messages[5].id;
+    const older = store(library, data, "Older");
+    const newer = store(library, without(data, onlyInOlder), "Newer");
+
+    // Both have the conversation, the newer one first
+    expect(listArchives(library, CONVERSATION_ID).map((a) => a.id)).toEqual([newer.id, older.id]);
+    expect(listArchives(library, CONVERSATION_ID, onlyInOlder).map((a) => a.id)).toEqual([older.id]);
+    expect(listArchives(library, CONVERSATION_ID, inBoth).map((a) => a.id)).toEqual([newer.id, older.id]);
+    expect(listArchives(library, CONVERSATION_ID, "no-such-message")).toEqual([]);
+    // A message counts only in the conversation asked about
+    expect(listArchives(library, "8:nobody", inBoth)).toEqual([]);
+
+    const ask = (query: string) => get(`/api/archives?${query}`).json() as Promise<{ id: string }[]>;
+    const conversation = `conversation=${encodeURIComponent(CONVERSATION_ID)}`;
+    expect((await ask(`${conversation}&message=${onlyInOlder}`)).map((a) => a.id)).toEqual([older.id]);
+    expect((await ask(conversation)).map((a) => a.id)).toEqual([newer.id, older.id]);
+    // Without a conversation a message says nothing: every archive is listed
+    expect(await ask(`message=${onlyInOlder}`)).toHaveLength(2);
+  });
+
+  it("each keep their own copy of a conversation", () => {
+    const data = skypeExport(60);
+    const dropped = data.conversations.find((c) => c.id === CONVERSATION_ID)!.messages[20].id;
+    const older = store(library, data, "Older");
+    const newer = store(library, without(data, dropped), "Newer");
+
+    const idsIn = (archiveId: string) =>
+      (JSON.parse(readConversationJson(library, Number(archiveId), CONVERSATION_ID)!).messages as { id: string }[]).map(
+        (m) => m.id,
+      );
+    expect(idsIn(older.id)).toContain(dropped);
+    expect(idsIn(newer.id)).not.toContain(dropped);
+    expect(idsIn(older.id)).toHaveLength(idsIn(newer.id).length + 1);
+  });
+});
+
 describe("media", () => {
+  it("never removes a media folder it didn't make, when storing fails", () => {
+    const first = store(library, skypeExport(5), "First");
+    // A folder already sits where the next archive's media would go: left by an
+    // interrupted run, or restored from a backup
+    const [taken] = writeSourceFiles(join(dataDir, "media", String(Number(first.id) + 1)), {
+      "sentinel.txt": "not this archive's",
+    });
+    const media = writeSourceFiles(sourceDir, { "a.png": TINY_PNG });
+
+    expect(() => store(library, skypeExport(5), "Second", media)).toThrow();
+
+    expect(readFileSync(taken.file, "utf8")).toBe("not this archive's");
+    expect(readdirSync(join(dataDir, "media", String(Number(first.id) + 1)))).toEqual(["sentinel.txt"]);
+    expect(listArchives(library)).toEqual([first]);
+  });
+
+  it("removes the media folder it did make, when storing fails after making it", () => {
+    const first = store(library, skypeExport(5), "First");
+    const [good] = writeSourceFiles(sourceDir, { "a.png": TINY_PNG });
+
+    expect(() =>
+      store(library, skypeExport(5), "Second", [good, { key: "b.png", file: join(sourceDir, "missing.png") }]),
+    ).toThrow();
+
+    expect(existsSync(join(dataDir, "media", String(Number(first.id) + 1)))).toBe(false);
+  });
+
   it("is copied into the library, and the source folder is left exactly as it was", () => {
     const media = writeSourceFiles(sourceDir, {
       ...skypeMediaFiles(),

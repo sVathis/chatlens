@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { leaveLink } from "../hooks/useDeepLinkNavigation";
 import { getArchiveStore, type ArchiveSummary } from "../storage";
 import type { DeepLinkTarget } from "../utils/deepLink";
 import { useMessageStore } from "./messageStore";
@@ -16,37 +17,65 @@ interface LibraryState {
   archives: ArchiveSummary[];
   error: string | null;
   /**
-   * Lists the archives and opens one: the archive that has the conversation the URL links
-   * to, else the most recently changed. Does nothing without a server.
+   * Lists the archives and opens one: the archive that has the message the URL links to,
+   * else the most recently changed. Does nothing without a server.
    */
   start: () => Promise<void>;
+  /**
+   * Opens the archive the user picked. Their choice comes before any link: the link in
+   * the URL is left, and a search for its archive that is still under way is dropped, so
+   * nothing takes them back to where the link pointed.
+   */
+  chooseArchive: (archiveId: string) => Promise<void>;
 }
-
-/** The archive to show a link in: the first that has its conversation, if any does. */
-async function archiveFor(link: DeepLinkTarget): Promise<ArchiveSummary | undefined> {
-  const [first] = await getArchiveStore().listArchives({ conversationId: link.conversationId });
-  return first;
-}
-
-const linkKey = (link: DeepLinkTarget) => `${link.conversationId}\n${link.messageId ?? ""}`;
-/** The link another archive was last looked for, so it isn't looked for over and over. */
-let lookedFor: string | null = null;
 
 /**
- * A link to a conversation the open archive doesn't have may belong to another archive of
- * the library (a report made from the Viber archive while the Skype one is on screen):
- * open that one, and the link completes there. If no archive has it, the error stays.
+ * The archive to show a link in. Two exports of one account have the same conversations
+ * but not all the same messages, so an archive that has the linked message comes first.
+ * Failing that, unless `exact`, one that at least has the conversation: there the user is
+ * told the message is missing, rather than that the conversation is.
+ */
+async function archiveFor(link: DeepLinkTarget, exact: boolean): Promise<ArchiveSummary | undefined> {
+  const store = getArchiveStore();
+  const { conversationId, messageId } = link;
+  if (messageId !== null) {
+    const [withMessage] = await store.listArchives({ conversationId, messageId });
+    if (withMessage || exact) return withMessage;
+  }
+  const [withConversation] = await store.listArchives({ conversationId });
+  return withConversation;
+}
+
+/** Counts the searches for a link's archive, so one that was overtaken is dropped. */
+let searches = 0;
+/** The navigation request (and the archive it failed in) last searched for: once is enough. */
+let searched: { request: number; archiveId: string | null } | null = null;
+
+/**
+ * A link the open archive can't show may belong to another archive of the library: a
+ * report made from the Viber archive while the Skype one is on screen, or a message only
+ * an older export of the same account has. Open that one, and the link completes there.
+ * If no archive has it, the error stays.
  */
 async function followLinkToItsArchive() {
-  const { navigationError, requestedDeepLink: link, archiveId } = useMessageStore.getState();
-  if (navigationError?.kind !== "conversation-not-found" || !link) return;
-  if (lookedFor === linkKey(link)) return;
-  lookedFor = linkKey(link);
+  const state = useMessageStore.getState();
+  const { navigationError, requestedDeepLink: link, archiveId } = state;
+  const kind = navigationError?.kind;
+  if (!link || (kind !== "conversation-not-found" && kind !== "message-not-found")) return;
+  // An archive on its way is given the chance to show the link first
+  if (state.archiveOpening) return;
+
+  const request = state.navigationRequestCount;
+  if (searched?.request === request && searched.archiveId === archiveId) return;
+  searched = { request, archiveId };
+  const search = ++searches;
 
   try {
-    const archive = await archiveFor(link);
+    // A missing message is only worth leaving this archive for one that has it
+    const archive = await archiveFor(link, kind === "message-not-found");
+    // The user chose an archive, or another link came, while the library was asked
+    if (search !== searches) return;
     const now = useMessageStore.getState();
-    // The user moved on while the library was asked
     if (now.requestedDeepLink !== link || now.archiveId !== archiveId) return;
     if (archive && archive.id !== archiveId) await now.openArchive(archive.id);
   } catch (error) {
@@ -74,10 +103,13 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     if (store.kind !== "server" || get().status === "loading") return;
 
     set({ available: true, status: "loading", error: null });
+    // A fresh look at the library: nothing has been searched for in it yet
+    searches++;
+    searched = null;
     try {
       const archives = await store.listArchives();
       const link = useMessageStore.getState().requestedDeepLink;
-      const wanted = (link && (await archiveFor(link))) || archives[0];
+      const wanted = (link && (await archiveFor(link, false))) || archives[0];
       set({ archives, status: "ready" });
 
       if (!watching) {
@@ -95,6 +127,13 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
         error: error instanceof Error ? error.message : "The library couldn't be read.",
       });
     }
+  },
+
+  chooseArchive: async (archiveId) => {
+    searches++;
+    searched = null;
+    leaveLink();
+    await useMessageStore.getState().openArchive(archiveId);
   },
 }));
 

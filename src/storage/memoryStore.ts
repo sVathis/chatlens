@@ -3,6 +3,7 @@ import { getSource } from "../sources";
 import { browserAvatars } from "./browserAvatars";
 import {
   MEMORY_ARCHIVE_PREFIX,
+  type ArchiveFilter,
   type ArchiveStore,
   type ArchiveSummary,
   type ConversationContents,
@@ -45,6 +46,11 @@ export class MemoryArchiveStore implements ArchiveStore {
     this.archives.delete(archiveId);
   }
 
+  /** An upload that is no longer shown is not kept. */
+  release(archiveId: string): void {
+    this.remove(archiveId);
+  }
+
   private held(archiveId: string): Held {
     const held = this.archives.get(archiveId);
     if (!held) throw new Error(`Archive "${archiveId}" is not loaded.`);
@@ -54,11 +60,15 @@ export class MemoryArchiveStore implements ArchiveStore {
   // The read methods are async, and report a missing archive by rejecting, because that
   // is how a backend that has to ask a server behaves
 
-  async listArchives(filter?: { conversationId?: string }): Promise<ArchiveSummary[]> {
-    const wanted = filter?.conversationId;
-    return [...this.archives.values()]
-      .filter((held) => wanted === undefined || held.data.conversations.some((c) => c.id === wanted))
-      .map((held) => held.summary);
+  async listArchives(filter?: ArchiveFilter): Promise<ArchiveSummary[]> {
+    const { conversationId, messageId } = filter ?? {};
+    const has = (held: Held) => {
+      if (conversationId === undefined) return true;
+      const conversation = held.data.conversations.find((c) => c.id === conversationId);
+      if (!conversation) return false;
+      return messageId === undefined || conversation.messages.some((m) => m.id === messageId);
+    };
+    return [...this.archives.values()].filter(has).map((held) => held.summary);
   }
 
   async openArchive(archiveId: string): Promise<OpenedArchive> {

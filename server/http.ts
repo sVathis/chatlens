@@ -149,7 +149,11 @@ function handleApi(request: Request, url: URL, library: Library): Response {
 
   if (path[0] !== "archives") return notFound("Endpoint");
   if (path.length === 1) {
-    return json(listArchives(library, url.searchParams.get("conversation") ?? undefined));
+    const conversation = url.searchParams.get("conversation") ?? undefined;
+    // A message is only looked for within a conversation
+    const message =
+      conversation === undefined ? undefined : (url.searchParams.get("message") ?? undefined);
+    return json(listArchives(library, conversation, message));
   }
 
   const archiveId = parseArchiveId(path[1]);

@@ -2,6 +2,7 @@ import type { MediaFiles, RemoteMediaFile } from "../model/chat";
 import { browserAvatars } from "./browserAvatars";
 import {
   MEMORY_ARCHIVE_PREFIX,
+  type ArchiveFilter,
   type ArchiveStore,
   type ArchiveSummary,
   type ConversationContents,
@@ -46,12 +47,18 @@ export class ServerArchiveStore implements ArchiveStore {
     return (await response.json()) as T;
   }
 
-  listArchives(filter?: { conversationId?: string }): Promise<ArchiveSummary[]> {
-    const query =
-      filter?.conversationId === undefined
-        ? ""
-        : `?conversation=${encodeURIComponent(filter.conversationId)}`;
+  listArchives(filter?: ArchiveFilter): Promise<ArchiveSummary[]> {
+    let query = "";
+    if (filter?.conversationId !== undefined) {
+      query = `?conversation=${encodeURIComponent(filter.conversationId)}`;
+      if (filter.messageId !== undefined) query += `&message=${encodeURIComponent(filter.messageId)}`;
+    }
     return this.read<ArchiveSummary[]>(`archives${query}`);
+  }
+
+  /** Forgets which media an archive has; opening it again asks the server anew. */
+  release(archiveId: string): void {
+    this.mediaByArchive.delete(archiveId);
   }
 
   async openArchive(archiveId: string): Promise<OpenedArchive> {

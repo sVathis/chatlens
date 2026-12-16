@@ -215,6 +215,7 @@ describe("an uploaded export while a server library is the active backend", () =
   /** A stand-in for the server backend: it holds one archive and none of the uploads. */
   function serverStore() {
     const asked: string[] = [];
+    const released: string[] = [];
     const notHere = (archiveId: string) =>
       Promise.reject(new Error(`The server has no archive "${archiveId}".`));
     const backend: ArchiveStore = {
@@ -222,13 +223,16 @@ describe("an uploaded export while a server library is the active backend", () =
       listArchives: async () => [],
       openArchive: notHere,
       loadConversation: notHere,
+      release: (archiveId) => {
+        released.push(archiveId);
+      },
       media: (archiveId) => {
         asked.push(archiveId);
         return archiveId === SERVER_ARCHIVE ? serverFiles : undefined;
       },
       avatars: memoryArchives.avatars,
     };
-    return { backend, asked };
+    return { backend, asked, released };
   }
 
   /** What useMediaFiles gives a component, for the archive on screen. */
@@ -271,7 +275,8 @@ describe("an uploaded export while a server library is the active backend", () =
   });
 
   it("can still be read whole, and is let go of as before", async () => {
-    setArchiveStore(serverStore().backend);
+    const { backend, released } = serverStore();
+    setArchiveStore(backend);
     store().setExportData(createSyntheticExport(COUNT).chatExport);
     const archiveId = store().archiveId!;
 
@@ -284,6 +289,22 @@ describe("an uploaded export while a server library is the active backend", () =
     // Still the in-memory store's to answer for, which now has nothing
     expect(getStoreForArchive(archiveId)).toBe(memoryArchives);
     expect(getStoreForArchive(archiveId).media(archiveId)).toBeUndefined();
+    // Letting go of an upload is the in-memory store's business too
+    expect(released).toEqual([]);
+  });
+
+  it("finds an upload by a message it has, not only by a conversation", async () => {
+    const { chatExport } = createSyntheticExport(COUNT);
+    const archives = new MemoryArchiveStore();
+    const { id } = archives.add(chatExport);
+    const present = chatExport.conversations.find((c) => c.id === CONVERSATION_ID)!.messages[3].id;
+
+    const having = (messageId: string) =>
+      archives.listArchives({ conversationId: CONVERSATION_ID, messageId });
+    expect((await having(present)).map((a) => a.id)).toEqual([id]);
+    expect(await having("no-such-message")).toEqual([]);
+    // A message is only looked for in its own conversation
+    expect(await archives.listArchives({ conversationId: "8:nobody", messageId: present })).toEqual([]);
   });
 
   it("leaves the server's own archives to the server", () => {

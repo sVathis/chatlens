@@ -73,11 +73,20 @@ export interface AvatarBackend {
   remove(key: string): Promise<void>;
 }
 
+/** Which archives to list. `messageId` only counts together with `conversationId`. */
+export interface ArchiveFilter {
+  conversationId?: string;
+  messageId?: string;
+}
+
 export interface ArchiveStore {
   readonly kind: "memory" | "server";
 
-  /** The archives held, or only those that have a given conversation. */
-  listArchives(filter?: { conversationId?: string }): Promise<ArchiveSummary[]>;
+  /**
+   * The archives held, most recently changed first; or only those that have a given
+   * conversation; or, with a message ID too, only those that have that message in it.
+   */
+  listArchives(filter?: ArchiveFilter): Promise<ArchiveSummary[]>;
   /** Reads an archive, after which its attachments can be asked for (see media). */
   openArchive(archiveId: string): Promise<OpenedArchive>;
   loadConversation(archiveId: string, conversationId: string): Promise<ConversationContents>;
@@ -86,6 +95,12 @@ export interface ArchiveStore {
    * lone JSON file).
    */
   media(archiveId: string): MediaFiles | undefined;
+  /**
+   * Says the app no longer shows an archive, so whatever was kept to show it can go: an
+   * upload itself, or what was remembered about a library archive's media. The archive
+   * can be opened again unless it was an upload.
+   */
+  release(archiveId: string): void;
 
   avatars: AvatarBackend;
 }

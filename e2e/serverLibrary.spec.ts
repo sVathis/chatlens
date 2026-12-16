@@ -83,6 +83,27 @@ test("a link opens the archive it points into, at the linked message", async ({ 
   await expect(picker(page).locator("option:checked")).toHaveText("Viber · synthetic");
 });
 
+test("an archive chosen by hand stays on screen, whatever link came before", async ({ page }) => {
+  const target = { conversationId: SKYPE_CONVERSATION, messageId: skypeMessage(20) };
+  await page.goto(pythonStyleUrl(CHATLENS_E2E_LIBRARY_URL, target));
+  await expect(linkedMessage(page, target.messageId)).toBeVisible();
+
+  await picker(page).selectOption({ label: "Viber · synthetic" });
+
+  await expect(entry(page, VIBER_DIRECT)).toBeVisible();
+  // The link is left behind, so nothing takes the user back to the archive it pointed into
+  await expect.poll(() => new URL(page.url()).hash).toBe("");
+  await page.waitForTimeout(500);
+  await expect(picker(page).locator("option:checked")).toHaveText("Viber · synthetic");
+  await expect(entry(page, SKYPE_GROUP)).toHaveCount(0);
+  await expect(page.getByText("Could not open link")).toHaveCount(0);
+
+  // Back returns to the link, and to its archive
+  await page.goBack();
+  await expect(linkedMessage(page, target.messageId)).toBeVisible();
+  await expect(picker(page).locator("option:checked")).toHaveText("Skype · synthetic");
+});
+
 test("shows a picture straight from the server", async ({ page }) => {
   await page.goto(
     pythonStyleUrl(CHATLENS_E2E_LIBRARY_URL, {

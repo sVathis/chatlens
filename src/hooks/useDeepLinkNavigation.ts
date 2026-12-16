@@ -43,6 +43,16 @@ function pushUrl(url: string) {
 }
 
 /**
+ * Leaves the link the URL names, because the user chose to look at something it doesn't
+ * point to (another archive): the link is forgotten and the URL no longer carries it, so
+ * nothing brings it back. Back returns to it, like any other step in history.
+ */
+export function leaveLink() {
+  useMessageStore.getState().clearNavigation();
+  pushUrl(getAppBaseUrl());
+}
+
+/**
  * Applies the deep link in a URL to the store. Runs on start-up, on browser
  * Back/Forward and when a link changes the hash of an open ChatLens tab.
  */
