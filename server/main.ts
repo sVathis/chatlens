@@ -13,6 +13,9 @@ import type { SourceRoots } from "./sources";
  *   CHATLENS_SOURCE_SKYPE, CHATLENS_SOURCE_VIBER, CHATLENS_SOURCE_GMAIL
  *                    the folders exports are imported from; they are only read
  *   CHATLENS_HOST    the address to listen on                (default 0.0.0.0: the whole LAN)
+ *   CHATLENS_ALLOWED_HOSTS
+ *                    names the server answers to, comma-separated, beyond its addresses,
+ *                    localhost and this machine's name (say, a name your router gives it)
  *   PORT             the port                                (default 4180)
  */
 const dataDir = resolve(process.env.CHATLENS_DATA || "data");
@@ -35,6 +38,7 @@ const server = Bun.serve({
     library,
     staticDir: existsSync(staticDir) ? staticDir : undefined,
     sources,
+    allowedHosts: (process.env.CHATLENS_ALLOWED_HOSTS ?? "").split(",").map((name) => name.trim()).filter(Boolean),
   }),
 });
 

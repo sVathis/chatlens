@@ -1,4 +1,5 @@
-import { existsSync, readdirSync, rmSync, mkdirSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { lstatSync, mkdirSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import type { ChatConversation, ChatExport, Reaction } from "../src/model/chat";
 import { getSource } from "../src/sources";
@@ -10,11 +11,18 @@ import {
 } from "../src/sources/skype/load";
 import { isoTime } from "../src/sources/viber/text";
 import { fromViberJson, isViberJson, mediaKey, normalizeNumber } from "../src/sources/viber/load";
-import { checkTimestamps, mergeConversation, type MergedConversation } from "../src/sources/viber/merge";
+import {
+  checkTimestamps,
+  mediaKeysOf,
+  mergeConversation,
+  type MergedConversation,
+} from "../src/sources/viber/merge";
 import type { ViberExport, ViberMsg } from "../src/sources/viber/types";
-import type { ImportPreview, ImportResult } from "../src/storage/types";
+import type { ImportPreview, ImportRefusal, ImportResult } from "../src/storage/types";
 import {
   copyMedia,
+  discard,
+  hashFile,
   insertConversation,
   insertMessages,
   listArchives,
@@ -41,6 +49,10 @@ export class ImportError extends Error {
 /** An export read from a source folder, ready to store. */
 interface LoadedExport {
   source: "skype" | "viber";
+  /** Its folder, from the source folder. */
+  path: string;
+  /** Its file's size and time when it was read: a changed export is another version. */
+  version: string;
   data: Omit<ChatExport, "mediaFiles">;
   media: MediaToStore[];
   /** What tells this account's exports from another's; null when the export doesn't say. */
@@ -50,9 +62,20 @@ interface LoadedExport {
   label: string;
 }
 
-/** Every regular file under a folder, with its path from that folder. Links are not followed. */
+/**
+ * Every regular file under a folder, with its path from that folder. Nothing is reached
+ * through a link: not the folder itself, not a folder inside it, not a file. A link could
+ * lead out of the source folder, and what it leads to would end up served by the library.
+ */
 function filesUnder(dir: string, prefix = ""): { relative: string; file: string }[] {
-  if (!existsSync(dir)) return [];
+  let isFolder = false;
+  try {
+    isFolder = lstatSync(dir).isDirectory();
+  } catch {
+    // Not there
+  }
+  if (!isFolder) return [];
+
   const found: { relative: string; file: string }[] = [];
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const relative = prefix ? `${prefix}/${entry.name}` : entry.name;
@@ -74,7 +97,7 @@ async function readJson(file: string): Promise<unknown> {
 
 const day = (iso: string) => (/^\d{4}-\d{2}-\d{2}/.test(iso) ? iso.slice(0, 10) : "");
 
-async function loadSkype(dir: string): Promise<LoadedExport> {
+async function loadSkype(dir: string): Promise<Omit<LoadedExport, "path" | "version">> {
   const parsed = await readJson(join(dir, "messages.json"));
   if (!isSkypeJson(parsed)) throw new ImportError("messages.json is not a Skype export.");
   const raw = normalizeSkypeExport(parsed);
@@ -96,7 +119,7 @@ async function loadSkype(dir: string): Promise<LoadedExport> {
   };
 }
 
-async function loadViber(dir: string): Promise<LoadedExport> {
+async function loadViber(dir: string): Promise<Omit<LoadedExport, "path" | "version">> {
   const parsed = await readJson(join(dir, "viber_export.json"));
   if (!isViberJson(parsed)) throw new ImportError("viber_export.json is not a ViberPC-Export file.");
   const raw = parsed as ViberExport;
@@ -125,11 +148,13 @@ async function loadViber(dir: string): Promise<LoadedExport> {
   };
 }
 
-async function load(roots: SourceRoots, source: string, path: string): Promise<LoadedExport & { path: string }> {
+async function load(roots: SourceRoots, source: string, path: string): Promise<LoadedExport> {
   const found = resolveExport(roots, source, path);
   if (!found) throw new ImportError("There is no such export in the source folder.", 404);
+  // Taken before the file is read: if it is written meanwhile, this is the older version
+  const marker = lstatSync(join(found.dir, found.marker));
   const loaded = found.source === "skype" ? await loadSkype(found.dir) : await loadViber(found.dir);
-  return { ...loaded, path };
+  return { ...loaded, path, version: `${marker.size}:${marker.mtimeMs}` };
 }
 
 const messageCount = (data: Pick<ChatExport, "conversations">) =>
@@ -149,15 +174,15 @@ function findSameSkypeExport(library: Library, loaded: LoadedExport): number | n
 }
 
 /** The archive a Viber account's exports are merged into, by the owner's number. */
-function findViberArchive(library: Library, loaded: LoadedExport): number | null {
+function findViberArchive(library: Library, loaded: LoadedExport): { id: number; exportedAt: string } | null {
   if (!loaded.accountKey) return null;
   const row = library.db
     .query(
-      `SELECT id FROM archives WHERE state = 'ready' AND source = 'viber' AND account_key = ?
+      `SELECT id, exported_at FROM archives WHERE state = 'ready' AND source = 'viber' AND account_key = ?
        ORDER BY updated_at DESC, id DESC LIMIT 1`,
     )
-    .get(loaded.accountKey) as { id: number } | null;
-  return row?.id ?? null;
+    .get(loaded.accountKey) as { id: number; exported_at: string } | null;
+  return row ? { id: row.id, exportedAt: row.exported_at } : null;
 }
 
 interface StoredConversation {
@@ -210,12 +235,12 @@ interface MergePlan {
   replacedKeys: Set<string>;
 }
 
-function planMerge(library: Library, archiveId: number, loaded: LoadedExport): MergePlan {
+async function planMerge(library: Library, archiveId: number, loaded: LoadedExport): Promise<MergePlan> {
   const stored = readStoredConversations(library, archiveId);
   const check = checkTimestamps((id) => stored.get(id)?.messages, loaded.data.conversations);
 
   const merged = new Map<string, MergedConversation>();
-  const counts: ImportCounts = { added: 0, updated: 0, unchanged: 0, keptMissing: 0 };
+  const counts: ImportCounts = { added: 0, updated: 0, unchanged: 0, keptMissing: 0, conflicting: 0 };
   const protectedMedia = new Set<string>();
   for (const conversation of loaded.data.conversations) {
     const result = mergeConversation(stored.get(conversation.id), {
@@ -227,33 +252,122 @@ function planMerge(library: Library, archiveId: number, loaded: LoadedExport): M
     counts.updated += result.updated;
     counts.unchanged += result.unchanged;
     counts.keptMissing += result.missing.length;
+    counts.conflicting += result.conflicting.length;
     for (const key of result.protectedMedia) protectedMedia.add(key);
   }
-  // A chat the export no longer has at all is kept whole
+  // A chat the export no longer has at all is kept whole, its media with it
   for (const [id, conversation] of stored) {
-    if (!merged.has(id)) counts.keptMissing += conversation.messages.length;
+    if (merged.has(id)) continue;
+    counts.keptMissing += conversation.messages.length;
+    for (const message of conversation.messages) {
+      for (const key of mediaKeysOf(message)) protectedMedia.add(key);
+    }
   }
 
   const have = new Map(
-    (library.db.query("SELECT key, size FROM media WHERE archive_id = ?").all(archiveId) as { key: string; size: number }[]).map(
-      (row) => [row.key, row.size],
-    ),
+    (
+      library.db.query("SELECT key, path, size, sha256 FROM media WHERE archive_id = ?").all(archiveId) as {
+        key: string;
+        path: string;
+        size: number;
+        sha256: string | null;
+      }[]
+    ).map((row) => [row.key, row]),
   );
   const mediaToCopy: MediaToStore[] = [];
   const replacedKeys = new Set<string>();
   for (const item of loaded.media) {
-    const size = have.get(item.key);
-    if (size === undefined) {
+    const held = have.get(item.key);
+    if (!held) {
       mediaToCopy.push(item);
-    } else if (!protectedMedia.has(item.key) && Bun.file(item.file).size !== size) {
-      // The same name with other contents: the newer export's file, unless the archive's
-      // is one that must stay
+      continue;
+    }
+    // The archive's file is one that must stay, whatever the export has under its name
+    if (protectedMedia.has(item.key)) continue;
+    // The same name with other contents is the newer export's file. Size tells most
+    // changes at once; two files of one size are told apart by what is in them
+    const changed =
+      Bun.file(item.file).size !== held.size ||
+      (await hashFile(item.file)) !== (held.sha256 ?? (await hashFile(join(library.mediaDir, held.path))));
+    if (changed) {
       mediaToCopy.push(item);
       replacedKeys.add(item.key);
     }
   }
 
   return { archiveId, stored, merged, counts, check, mediaToCopy, replacedKeys };
+}
+
+/** What importing an export comes to, given what the library holds now. */
+type Decision =
+  | { action: "new" }
+  | { action: "already-imported"; archiveId: number }
+  | { action: "merge"; archiveId: number; plan: MergePlan }
+  | { action: "refused"; archiveId: number; refusal: ImportRefusal };
+
+const time = (iso: string) => (iso ? new Date(iso).getTime() : NaN);
+
+async function decide(library: Library, loaded: LoadedExport): Promise<Decision> {
+  if (loaded.source === "skype") {
+    const same = findSameSkypeExport(library, loaded);
+    return same === null ? { action: "new" } : { action: "already-imported", archiveId: same };
+  }
+
+  const archive = findViberArchive(library, loaded);
+  if (!archive) return { action: "new" };
+  const archiveId = archive.id;
+
+  // A merge takes the incoming export for the newer one: its version of a message, its
+  // names, and its word on what is gone. An older export would undo what the archive has
+  // since learned, so the order must be known, and must be this one
+  const [incoming, held] = [time(loaded.stamp), time(archive.exportedAt)];
+  if (Number.isNaN(incoming) || Number.isNaN(held)) {
+    return { action: "refused", archiveId, refusal: { reason: "undated" } };
+  }
+  if (incoming < held) {
+    return {
+      action: "refused",
+      archiveId,
+      refusal: { reason: "older", exportedAt: loaded.stamp, archiveExportedAt: archive.exportedAt },
+    };
+  }
+
+  const plan = await planMerge(library, archiveId, loaded);
+  const { overlapping, mismatched } = plan.check;
+  return plan.check.safe
+    ? { action: "merge", archiveId, plan }
+    : { action: "refused", archiveId, refusal: { reason: "renumbered", overlapping, mismatched } };
+}
+
+/**
+ * Stands for one decision about one version of one export against one state of its target
+ * archive. The preview hands it out; the import must bring it back, and is only carried
+ * out if working the decision out again gives the same token.
+ */
+function tokenFor(library: Library, loaded: LoadedExport, decision: Decision): string {
+  let revision: string | null = null;
+  if ("archiveId" in decision) {
+    const row = library.db
+      .query(
+        `SELECT a.updated_at, (SELECT max(id) FROM imports WHERE archive_id = a.id) AS last_import
+         FROM archives a WHERE a.id = ?`,
+      )
+      .get(decision.archiveId) as { updated_at: string; last_import: number | null } | null;
+    revision = row ? `${row.updated_at}:${row.last_import ?? 0}` : "gone";
+  }
+  return new Bun.CryptoHasher("sha256")
+    .update(
+      JSON.stringify([
+        loaded.source,
+        loaded.path,
+        loaded.version,
+        decision.action,
+        "archiveId" in decision ? decision.archiveId : null,
+        revision,
+        "refusal" in decision ? decision.refusal.reason : null,
+      ]),
+    )
+    .digest("hex");
 }
 
 /** Says what importing an export would do. Nothing is written. */
@@ -264,7 +378,8 @@ export async function previewImport(
   path: string,
 ): Promise<ImportPreview> {
   const loaded = await load(roots, source, path);
-  const base = {
+  const decision = await decide(library, loaded);
+  return {
     source: loaded.source,
     path,
     label: loaded.label,
@@ -272,28 +387,18 @@ export async function previewImport(
     conversations: loaded.data.conversations.length,
     messages: messageCount(loaded.data),
     mediaFiles: loaded.media.length,
+    action: decision.action,
+    ...("archiveId" in decision ? { archiveId: String(decision.archiveId) } : {}),
+    ...(decision.action === "merge" ? { counts: decision.plan.counts } : {}),
+    ...(decision.action === "refused" ? { refusal: decision.refusal } : {}),
+    token: tokenFor(library, loaded, decision),
   };
-
-  if (loaded.source === "skype") {
-    const same = findSameSkypeExport(library, loaded);
-    return same === null
-      ? { ...base, action: "new" }
-      : { ...base, action: "already-imported", archiveId: String(same) };
-  }
-
-  const archiveId = findViberArchive(library, loaded);
-  if (archiveId === null) return { ...base, action: "new" };
-  const plan = planMerge(library, archiveId, loaded);
-  const { overlapping, mismatched } = plan.check;
-  return plan.check.safe
-    ? { ...base, action: "merge", archiveId: String(archiveId), counts: plan.counts }
-    : { ...base, action: "refused", archiveId: String(archiveId), refusal: { overlapping, mismatched } };
 }
 
 const summaryOf = (library: Library, archiveId: number) =>
   listArchives(library).find((archive) => archive.id === String(archiveId))!;
 
-async function storeNew(library: Library, loaded: LoadedExport & { path: string }, accountKey: string | null) {
+async function storeNew(library: Library, loaded: LoadedExport, accountKey: string | null) {
   const source = getSource(loaded.source);
   return storeArchive(library, {
     data: loaded.data,
@@ -309,11 +414,7 @@ async function storeNew(library: Library, loaded: LoadedExport & { path: string 
  * Writes a merge: the new media first (the long part), then every row in one transaction.
  * If anything fails, the archive is as it was and the files copied for it are removed.
  */
-async function applyMerge(
-  library: Library,
-  loaded: LoadedExport & { path: string },
-  plan: MergePlan,
-): Promise<void> {
+async function applyMerge(library: Library, loaded: LoadedExport, plan: MergePlan): Promise<void> {
   const { db, mediaDir } = library;
   const { archiveId } = plan;
   const source = getSource(loaded.source);
@@ -323,9 +424,9 @@ async function applyMerge(
   try {
     if (plan.mediaToCopy.length > 0) {
       mkdirSync(join(mediaDir, String(archiveId)), { recursive: true });
-      // Each import's files get names of their own, so none meets an earlier one's
-      const { n } = db.query("SELECT count(*) AS n FROM imports WHERE archive_id = ?").get(archiveId) as { n: number };
-      await copyMedia(library, archiveId, plan.mediaToCopy, `i${(n + 1).toString(36)}-`, copied);
+      // Names no other attempt has: one that died half-way can't be in this one's way
+      const attempt = randomUUID().replaceAll("-", "").slice(0, 12);
+      await copyMedia(library, archiveId, plan.mediaToCopy, `m${attempt}-`, copied);
     }
 
     db.transaction(() => {
@@ -391,15 +492,16 @@ async function applyMerge(
 
       const pathOf = db.query("SELECT path FROM media WHERE archive_id = ? AND key = ?");
       const putMedia = db.query(
-        `INSERT INTO media (archive_id, key, path, size) VALUES (?, ?, ?, ?)
-         ON CONFLICT (archive_id, key) DO UPDATE SET path = excluded.path, size = excluded.size`,
+        `INSERT INTO media (archive_id, key, path, size, sha256) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT (archive_id, key) DO UPDATE SET
+           path = excluded.path, size = excluded.size, sha256 = excluded.sha256`,
       );
       for (const file of copied) {
         if (plan.replacedKeys.has(file.key)) {
           const old = pathOf.get(archiveId, file.key) as { path: string } | null;
           if (old) replacedFiles.push(old.path);
         }
-        putMedia.run(archiveId, file.key, file.path, file.size);
+        putMedia.run(archiveId, file.key, file.path, file.size, file.sha256);
       }
 
       db.query("UPDATE archives SET label = ?, owner_id = ?, exported_at = ?, updated_at = ? WHERE id = ?").run(
@@ -411,12 +513,31 @@ async function applyMerge(
       );
     })();
   } catch (error) {
-    for (const file of copied) rmSync(join(mediaDir, file.path), { force: true });
+    // Nothing was written: take back what was copied for it
+    for (const file of copied) discard(join(mediaDir, file.path));
     throw error;
   }
 
-  // Only now that the rows point at the new files are the ones they replaced let go of
-  for (const path of replacedFiles) rmSync(join(mediaDir, path), { force: true });
+  // The merge is in. The files it replaced are let go of now that no row points at them;
+  // should that fail, the merge still stands, and they are cleared when the library opens
+  for (const path of replacedFiles) discard(join(mediaDir, path));
+}
+
+function refusalMessage(refusal: ImportRefusal): string {
+  const tail = " Nothing was changed. It can be stored as a separate archive instead.";
+  if (refusal.reason === "older") {
+    return (
+      `This export (${refusal.exportedAt}) is older than what the archive already has ` +
+      `(${refusal.archiveExportedAt}): adding it would undo newer edits.` + tail
+    );
+  }
+  if (refusal.reason === "undated") {
+    return "The export, or the archive, doesn't say when it was made, so it can't be told which is newer." + tail;
+  }
+  return (
+    `This export doesn't match the archive: ${refusal.mismatched} of the ${refusal.overlapping} ` +
+    "messages both have carry different times, so the same IDs name different messages." + tail
+  );
 }
 
 /**
@@ -424,42 +545,47 @@ async function applyMerge(
  * one, a merge into it. `separate` stores a Viber export on its own instead (offered when
  * a merge is refused); that archive is never merged into. One import runs at a time: a
  * second one waits for the first, and then sees what the first left.
+ *
+ * `token` is the preview's (see tokenFor). Whatever the API is asked must carry one; if the
+ * export, the library or the outcome is no longer what the preview described, nothing is
+ * done and a new preview is needed.
  */
 export function runImport(
   library: Library,
   roots: SourceRoots,
   source: string,
   path: string,
-  options: { separate?: boolean } = {},
+  options: { separate?: boolean; token?: string } = {},
 ): Promise<ImportResult> {
   return library.exclusive(async () => {
     const loaded = await load(roots, source, path);
+    const decision = await decide(library, loaded);
 
-    if (loaded.source === "skype") {
-      const same = findSameSkypeExport(library, loaded);
-      if (same !== null) {
-        return { action: "already-imported", archive: summaryOf(library, same) };
-      }
-      return { action: "new", archive: await storeNew(library, loaded, loaded.accountKey) };
-    }
-
-    const archiveId = options.separate ? null : findViberArchive(library, loaded);
-    if (archiveId === null) {
-      // On its own by choice: without an account key, nothing is merged into it later
-      const archive = await storeNew(library, loaded, options.separate ? null : loaded.accountKey);
-      return { action: "new", archive };
-    }
-
-    const plan = planMerge(library, archiveId, loaded);
-    if (!plan.check.safe) {
+    if (options.token !== undefined && options.token !== tokenFor(library, loaded, decision)) {
       throw new ImportError(
-        `This export doesn't match the archive: ${plan.check.mismatched} of the ${plan.check.overlapping} ` +
-          "messages both have carry different times, so the same IDs name different messages. " +
-          "Nothing was changed. It can be stored as a separate archive instead.",
+        "The export or the library has changed since this import was previewed. " +
+          "Nothing was changed. Look at the preview again before importing.",
         409,
       );
     }
-    await applyMerge(library, loaded, plan);
-    return { action: "merge", archive: summaryOf(library, archiveId), counts: plan.counts };
+
+    if (decision.action === "already-imported") {
+      return { action: "already-imported", archive: summaryOf(library, decision.archiveId) };
+    }
+    // On its own by choice: without an account key, nothing is merged into it later
+    if (options.separate && loaded.source === "viber") {
+      return { action: "new", archive: await storeNew(library, loaded, null) };
+    }
+    if (decision.action === "new") {
+      return { action: "new", archive: await storeNew(library, loaded, loaded.accountKey) };
+    }
+    if (decision.action === "refused") throw new ImportError(refusalMessage(decision.refusal), 409);
+
+    await applyMerge(library, loaded, decision.plan);
+    return {
+      action: "merge",
+      archive: summaryOf(library, decision.archiveId),
+      counts: decision.plan.counts,
+    };
   });
 }

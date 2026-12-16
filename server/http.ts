@@ -1,4 +1,5 @@
 import { existsSync, statSync } from "node:fs";
+import { hostname } from "node:os";
 import { resolve, sep } from "node:path";
 import { ImportError, previewImport, runImport } from "./importer";
 import {
@@ -22,6 +23,30 @@ export interface ServerOptions {
   staticDir?: string;
   /** The folders exports are imported from. Without any, nothing can be imported. */
   sources?: SourceRoots;
+  /** Names the server answers to, beyond its addresses and its own name (see isKnownHost). */
+  allowedHosts?: string[];
+}
+
+/**
+ * Whether a request was addressed to this server by a name it goes by. There is no login,
+ * so what protects the library from a website open in a browser on the same network is
+ * that the site is another origin. DNS rebinding gets round that: the site's own name is
+ * made to resolve to this server, and the browser then takes the server for the site.
+ * Such a request still carries the site's name in its Host header, which is how it is
+ * told. The server answers to:
+ * - an IP address (a name can't be rebound to an address typed as an address);
+ * - localhost, and this machine's own name (also as name.local);
+ * - any name listed in `allowed` ("*" for every name, which gives the protection up).
+ */
+export function isKnownHost(host: string, allowed: string[]): boolean {
+  if (allowed.includes("*")) return true;
+  // Without the port; an IPv6 address comes in brackets
+  const name = (host.startsWith("[") ? host.slice(0, host.indexOf("]") + 1) : host.split(":")[0]).toLowerCase();
+  if (name === "localhost" || name.startsWith("[")) return true;
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(name)) return true;
+  const own = hostname().toLowerCase();
+  if (own && (name === own || name === `${own}.local`)) return true;
+  return allowed.some((entry) => entry.trim().toLowerCase() === name);
 }
 
 /** The header the app sends with every request that changes the library (see isOwnRequest). */
@@ -271,10 +296,16 @@ async function handleWrite(
       if (!body || typeof body.source !== "string" || typeof body.path !== "string") {
         return json({ error: "Expected JSON with a source and a path." }, 400);
       }
+      if (preview) return json(await previewImport(library, sources, body.source, body.path));
+      // An import is only ever the carrying out of a preview the user has seen
+      if (typeof body.token !== "string" || body.token === "") {
+        return json({ error: "An import needs the token of its preview." }, 400);
+      }
       return json(
-        preview
-          ? await previewImport(library, sources, body.source, body.path)
-          : await runImport(library, sources, body.source, body.path, { separate: body.separate === true }),
+        await runImport(library, sources, body.source, body.path, {
+          separate: body.separate === true,
+          token: body.token,
+        }),
       );
     }
   } catch (error) {
@@ -290,9 +321,15 @@ async function handleWrite(
  * Answers a request. Everything is a read, except importing an export (POST /api/imports)
  * and removing an archive (DELETE /api/archives/:id).
  */
-export function createHandler({ library, staticDir, sources = {} }: ServerOptions) {
+export function createHandler({ library, staticDir, sources = {}, allowedHosts = [] }: ServerOptions) {
   return (request: Request): Response | Promise<Response> => {
     const url = new URL(request.url);
+    if (!isKnownHost(request.headers.get("Host") ?? url.host, allowedHosts)) {
+      return new Response(
+        "ChatLens doesn't answer to this name. Use the server's address, or add the name to CHATLENS_ALLOWED_HOSTS.",
+        { status: 403, headers: { "Content-Type": "text/plain; charset=utf-8" } },
+      );
+    }
     if (request.method !== "GET" && request.method !== "HEAD") {
       return url.pathname.startsWith("/api/")
         ? handleWrite(request, url, library, sources)

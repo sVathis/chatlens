@@ -78,8 +78,15 @@ export class ServerArchiveStore implements ArchiveStore {
   readonly library: LibraryManager = {
     overview: () => this.read<LibraryOverview>("library"),
     previewImport: (source, path) => this.change<ImportPreview>("POST", "imports/preview", { source, path }),
-    runImport: (source, path, options) =>
-      this.change<ImportResult>("POST", "imports", { source, path, separate: options?.separate === true }),
+    // The token ties the import to the preview: the server refuses if anything it
+    // described has changed since
+    runImport: (preview, options) =>
+      this.change<ImportResult>("POST", "imports", {
+        source: preview.source,
+        path: preview.path,
+        token: preview.token,
+        separate: options?.separate === true,
+      }),
     removeArchive: async (archiveId) => {
       await this.change("DELETE", `archives/${archivePath(archiveId)}`);
       this.release(archiveId);

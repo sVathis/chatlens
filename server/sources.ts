@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, realpathSync } from "node:fs";
 import { basename, join, relative, resolve, sep } from "node:path";
 import type { DetectedExport, SourceFolder } from "../src/storage/types";
 
@@ -24,7 +24,9 @@ function findExports(root: string, marker: string): DetectedExport[] {
   const visit = (dir: string, depth: number) => {
     const file = join(dir, marker);
     try {
-      const stat = statSync(file);
+      // The file itself, not what a link by its name points at: a link could name any
+      // file on the machine, and importing would put it in the library
+      const stat = lstatSync(file);
       if (stat.isFile()) {
         const path = relative(root, dir).split(sep).join("/");
         found.push({
@@ -87,5 +89,16 @@ export function resolveExport(
   if (!root || !marker || !existsSync(root)) return null;
   const match = findExports(resolve(root), marker).find((found) => found.path === path);
   if (!match) return null;
-  return { source, dir: match.path === "" ? resolve(root) : resolve(root, ...match.path.split("/")), marker };
+  const dir = match.path === "" ? resolve(root) : resolve(root, ...match.path.split("/"));
+
+  // And where it really is must be inside where the source folder really is, whatever
+  // links there may be along the way
+  try {
+    const realRoot = realpathSync(resolve(root));
+    const realDir = realpathSync(dir);
+    if (realDir !== realRoot && !realDir.startsWith(realRoot + sep)) return null;
+  } catch {
+    return null;
+  }
+  return { source, dir, marker };
 }

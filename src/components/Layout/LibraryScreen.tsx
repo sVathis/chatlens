@@ -56,6 +56,11 @@ function CountsLine({ counts }: { counts: ImportCounts }) {
           , {number(counts.keptMissing)} kept though no longer in the export
         </>
       )}
+      {counts.conflicting > 0 && (
+        <>
+          , {number(counts.conflicting)} left as they are because the export gives them another time
+        </>
+      )}
       .
     </Text>
   );
@@ -167,7 +172,7 @@ function ImportPanel({
         {preview.action === "already-imported" && (
           <Text size="sm">This export is already in the library. Importing it again would change nothing.</Text>
         )}
-        {preview.action === "refused" && preview.refusal && (
+        {preview.action === "refused" && preview.refusal?.reason === "renumbered" && (
           <Alert color="yellow" title="This export doesn't line up with the archive" p="sm">
             <Text size="sm">
               It is from the same account, but {number(preview.refusal.mismatched)} of the{" "}
@@ -175,6 +180,25 @@ function ImportPanel({
               happens when Viber's database was rebuilt: the same message numbers now name other
               messages, so adding this export to the archive would mix messages up. It can be
               stored as a separate archive instead, which leaves the existing one as it is.
+            </Text>
+          </Alert>
+        )}
+        {preview.action === "refused" && preview.refusal?.reason === "older" && (
+          <Alert color="yellow" title="This export is older than the archive" p="sm">
+            <Text size="sm">
+              It was made {when(preview.refusal.exportedAt)}; the archive of this account already
+              holds an export of {when(preview.refusal.archiveExportedAt)}. Adding an older export
+              would put older versions of messages, names and files over newer ones. It can be
+              stored as a separate archive instead, which leaves the existing one as it is.
+            </Text>
+          </Alert>
+        )}
+        {preview.action === "refused" && preview.refusal?.reason === "undated" && (
+          <Alert color="yellow" title="It can't be told which is newer" p="sm">
+            <Text size="sm">
+              The export, or the archive of this account, doesn't say when it was made. Adding
+              an export to an archive takes it for the newer of the two, so without dates it
+              isn't done. It can be stored as a separate archive instead.
             </Text>
           </Alert>
         )}
@@ -402,12 +426,24 @@ export function LibraryScreen() {
 
   const confirmImport = async (preview: ImportPreview, separate: boolean) => {
     setImporting({ step: "importing", preview });
+    let result: ImportResult;
     try {
-      const result = await manager.runImport(preview.source, preview.path, { separate });
-      setImporting({ step: "done", result });
-      await Promise.all([rescan(), refreshArchives()]);
+      result = await manager.runImport(preview, { separate });
     } catch (reason) {
       setImporting({ step: "failed", message: failure(reason) });
+      return;
+    }
+    // The import is done, whatever becomes of showing its effects
+    setImporting({ step: "done", result });
+    await showChanges(result.archive.id);
+  };
+
+  /** Lists everything again after a change, and reads the changed archive again if it is open. */
+  const showChanges = async (changedArchiveId?: string) => {
+    try {
+      await Promise.all([rescan(), refreshArchives(changedArchiveId)]);
+    } catch (reason) {
+      setError(`The change was made, but the screen couldn't be brought up to date: ${failure(reason)}`);
     }
   };
 
@@ -422,7 +458,7 @@ export function LibraryScreen() {
     } catch (reason) {
       setError(failure(reason));
     }
-    await Promise.all([rescan(), refreshArchives()]);
+    await showChanges();
   };
 
   return (

@@ -288,9 +288,12 @@ The server is configured from the environment:
 | `CHATLENS_SOURCE_GMAIL` | Reserved for Gmail (Google Takeout). Listed in the Library screen, but nothing in it is read yet | none |
 | `CHATLENS_STATIC` | The built app to serve | `./dist`, if it exists |
 | `CHATLENS_HOST` | Address to listen on | `0.0.0.0` (the whole network) |
+| `CHATLENS_ALLOWED_HOSTS` | Names the server answers to, comma-separated, beyond its IP addresses, `localhost` and the machine's own name (and `name.local`). `*` answers to any name | none |
 | `PORT` | Port | `4180` |
 
 **The server has no login.** Anyone who can reach its address can read every archive in the library, and import or remove archives, so run it only on a network you trust, or set `CHATLENS_HOST=127.0.0.1` to keep it to this machine. A request that changes the library must come from the ChatLens page itself, so another website open in your browser can't import or remove anything.
+
+The server only answers when it is addressed by an IP address, `localhost` or the machine's own name. That stops a website from reaching it through a domain name of its own that it has pointed at your server (DNS rebinding). If you reach ChatLens by another name, say one your router gives it, list it in `CHATLENS_ALLOWED_HOSTS`; otherwise the server answers 403.
 
 #### Importing
 
@@ -301,14 +304,22 @@ Pressing **Import** first shows what would happen, and nothing is written until 
 - **Skype** exports are stored once. The same export (same account and export date) is recognised and skipped, wherever it is. A later export of the same account becomes an archive of its own.
 - **Viber** exports of the same account (told by the owner's phone number) are merged into one archive:
   - messages only the newer export has are added;
-  - a message both have is taken from the newer export (it may have been edited);
+  - a message both have is taken from the newer export (it may have been edited), unless the two exports give it times more than 5 seconds apart: then it may not be the same message, and the archive's is left as it is;
   - **a message the newer export no longer has is kept.** Viber can only export what is still on the PC, so nothing is lost by importing a later, shorter export;
   - an original media file replaces a thumbnail, never the other way round, and media a kept message uses is never replaced;
   - names, numbers and chat titles follow the newer export.
-- If a Viber export's message numbers don't line up with the archive's (more than 1% of the messages both have carry times over 5 seconds apart), Viber's database was probably rebuilt and the same numbers now name other messages. The merge is refused, and the export can be stored as a separate archive instead.
+- A Viber export is only merged when it is safe to. Otherwise the merge is refused, nothing is changed, and the export can be stored as a separate archive instead:
+  - **an export older than what the archive already has** would put older versions of messages, names and files over newer ones. Import exports oldest first;
+  - an export without a date (or an archive without one) can't be placed in order;
+  - if more than 1% of the messages both have carry times over 5 seconds apart, Viber's database was probably rebuilt and the same numbers now name other messages.
+- A file is replaced only when its contents differ (by SHA-256, not just its size).
 - A Viber export that doesn't say whose it is (no owner number) is always stored as an archive of its own.
 
-An import is all or nothing: if it fails, the library is as it was. The exports in the source folders are never changed. Two imports asked for at once run one after the other.
+An import is all or nothing: if it fails, the library is as it was. The exports in the source folders are never changed, and nothing in them is reached through a symbolic link. Two imports asked for at once run one after the other.
+
+What you confirm is what runs. If the export or the library changes between the preview and your confirmation (another browser imported or removed something, the export was replaced), the import is refused and you are asked to look at the preview again.
+
+If the server stops in the middle of an import, the library is as it was before it, and the files that import had copied are cleared away the next time the server starts.
 
 **Remove** on an archive asks first, then deletes its messages and media from the library. The export it came from is not touched, and pictures chosen for contacts are kept.
 

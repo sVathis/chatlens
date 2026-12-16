@@ -103,6 +103,11 @@ export interface ImportCounts {
   unchanged: number;
   /** In the archive but no longer in the export: kept. */
   keptMissing: number;
+  /**
+   * In both by ID, but with times too far apart to be taken for the same message: left as
+   * the archive has them, and the export's version is not stored.
+   */
+  conflicting: number;
 }
 
 /** What importing an export would do, shown for the user to confirm before anything is written. */
@@ -118,15 +123,30 @@ export interface ImportPreview {
    * - "new": stored as a new archive;
    * - "merge": added to the archive of the same account (`counts` says how);
    * - "already-imported": this very export is in the library, and nothing would change;
-   * - "refused": the same account, but the export's messages don't line up with the
-   *   archive's (`refusal`), so merging would mix messages up. It can be stored separately.
+   * - "refused": the same account, but adding this export to its archive would damage it
+   *   (`refusal` says why). It can be stored as a separate archive.
    */
   action: "new" | "merge" | "already-imported" | "refused";
   /** The archive it would go into, or is already in. */
   archiveId?: string;
   counts?: ImportCounts;
-  refusal?: { overlapping: number; mismatched: number };
+  refusal?: ImportRefusal;
+  /**
+   * Stands for exactly what this preview describes: this export as it is now, this action,
+   * and the target archive as it is now. An import is asked for with it, and is refused if
+   * any of that has changed since, so what runs is what was confirmed.
+   */
+  token: string;
 }
+
+/** Why an export can't be added to the archive of its account. */
+export type ImportRefusal =
+  /** The same message numbers name other messages: Viber's database was rebuilt. */
+  | { reason: "renumbered"; overlapping: number; mismatched: number }
+  /** The export is older than what the archive already has: it would undo newer edits. */
+  | { reason: "older"; exportedAt: string; archiveExportedAt: string }
+  /** The export, or the archive, doesn't say when it was made, so their order is unknown. */
+  | { reason: "undated" };
 
 export interface ImportResult {
   action: "new" | "merge" | "already-imported";
@@ -164,7 +184,11 @@ export interface LibraryManager {
   /** The archives and the source folders as they are now (asking again is a rescan). */
   overview(): Promise<LibraryOverview>;
   previewImport(source: SourceId, path: string): Promise<ImportPreview>;
-  runImport(source: SourceId, path: string, options?: { separate?: boolean }): Promise<ImportResult>;
+  /**
+   * Does what a preview described. `separate` stores an export on its own that the preview
+   * refused to merge. Rejects, changing nothing, if things are no longer as previewed.
+   */
+  runImport(preview: ImportPreview, options?: { separate?: boolean }): Promise<ImportResult>;
   /** Removes an archive and its media. The export it came from is not touched. */
   removeArchive(archiveId: string): Promise<void>;
 }

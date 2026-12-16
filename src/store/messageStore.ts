@@ -45,6 +45,11 @@ interface MessageStore {
   archiveId: string | null;
   /** An archive is being read from the archive store (see openArchive). */
   archiveOpening: boolean;
+  /**
+   * Goes up each time an archive is put on screen, the same one read again included (after
+   * an import changed it): what was worked out from the earlier reading is then stale.
+   */
+  archiveRevision: number;
   /** The archive last asked for: the one being opened, or the one that couldn't be. */
   archiveAsked: string | null;
   /**
@@ -201,7 +206,7 @@ export function messageCountOf(conversation: ChatConversation): number {
 function shown(
   data: ChatExport,
   archiveId: string,
-  { requestedDeepLink, navigationRequestCount, navigationError }: MessageStore,
+  { requestedDeepLink, navigationRequestCount, navigationError, archiveRevision }: MessageStore,
 ): Partial<MessageStore> {
   const filteredConversations = data.conversations.filter((conv) => messageCountOf(conv) > 0);
 
@@ -234,6 +239,7 @@ function shown(
   return {
     exportData: data,
     archiveId,
+    archiveRevision: archiveRevision + 1,
     archiveOpening: false,
     archiveError: null,
     conversationError: null,
@@ -249,6 +255,7 @@ export const useMessageStore = create<MessageStore>((set, get) => ({
   selectedConversationId: null,
   exportData: null,
   archiveId: null,
+  archiveRevision: 0,
   archiveOpening: false,
   archiveAsked: null,
   archiveError: null,

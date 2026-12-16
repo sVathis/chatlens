@@ -59,13 +59,19 @@ export interface MergedConversation {
   /** IDs of the messages the archive has that the newer export doesn't. They are in `messages`. */
   missing: string[];
   /**
+   * IDs both have, with times too far apart to be the same message. The archive's message
+   * is in `messages`, untouched; the export's is not taken.
+   */
+  conflicting: string[];
+  /**
    * Media keys whose files must stay as they are: an original the newer export only has a
-   * thumbnail of, or the media of a message the newer export no longer has.
+   * thumbnail of, or the media of a message kept as the archive has it.
    */
   protectedMedia: string[];
 }
 
-const mediaKeysOf = (message: ViberMsg): string[] =>
+/** The keys of the files a message shows: its attachment and its sticker. */
+export const mediaKeysOf = (message: ViberMsg): string[] =>
   [message.media?.path, message.sticker?.path].filter((p): p is string => !!p).map(mediaKey);
 
 /** Newest first; messages of the same millisecond by ID, as Viber numbers them in order. */
@@ -77,7 +83,8 @@ function isNewer(a: ViberMsg, b: ViberMsg): boolean {
  * Merges a conversation of a newer export into the archive's:
  * - a message only the newer export has is added;
  * - a message both have is taken from the newer export (it may have been edited), except
- *   that an original media file is never given up for a thumbnail;
+ *   that an original media file is never given up for a thumbnail, and that a message
+ *   whose time differs is left alone (see `conflicting`);
  * - a message only the archive has is kept, and reported as missing.
  */
 export function mergeConversation(
@@ -92,13 +99,26 @@ export function mergeConversation(
   let added = 0;
   let updated = 0;
   let unchanged = 0;
+  const conflicting: string[] = [];
   const protectedMedia = kept.flatMap(mediaKeysOf);
+
+  const sameReactions = (id: string) =>
+    JSON.stringify(old?.reactions?.[id] ?? null) === JSON.stringify(incoming.reactions?.[id] ?? null);
 
   const taken = incoming.messages.map((message): ViberMsg => {
     const before = oldById.get(message.id);
     if (!before) {
       added++;
       return message;
+    }
+
+    // The same ID with another time may be another message altogether (a few are let
+    // through before the whole merge is refused). The archive's is kept as it is: what
+    // the export has under that ID is not written over it
+    if (Math.abs(before.timestamp - message.timestamp) > TIMESTAMP_TOLERANCE_MS) {
+      conflicting.push(message.id);
+      protectedMedia.push(...mediaKeysOf(before));
+      return before;
     }
 
     let merged = message;
@@ -121,13 +141,15 @@ export function mergeConversation(
       };
     }
 
-    if (JSON.stringify(merged) === JSON.stringify(before)) unchanged++;
+    // A reaction given or taken back changes what is shown under the message too
+    if (JSON.stringify(merged) === JSON.stringify(before) && sameReactions(message.id)) unchanged++;
     else updated++;
     return merged;
   });
 
   // Both lists are newest first: the newer export's order is kept as it is, and each kept
-  // message goes where its time puts it
+  // message goes where its time puts it. (A conflicting message sits where the export has
+  // its ID; the next import that agrees with the archive puts it right.)
   const messages: ViberMsg[] = [];
   let next = 0;
   for (const message of taken) {
@@ -136,11 +158,13 @@ export function mergeConversation(
   }
   messages.push(...kept.slice(next));
 
-  // Reactions as the newer export has them; a kept message keeps the ones it had
+  // Reactions as the newer export has them; a message kept as the archive has it keeps
+  // the ones it had
   const reactions: Record<string, Reaction[]> = { ...(incoming.reactions ?? {}) };
-  for (const message of kept) {
-    const had = old?.reactions?.[message.id];
-    if (had) reactions[message.id] = had;
+  for (const id of [...kept.map((message) => message.id), ...conflicting]) {
+    const had = old?.reactions?.[id];
+    if (had) reactions[id] = had;
+    else delete reactions[id];
   }
 
   return {
@@ -150,6 +174,7 @@ export function mergeConversation(
     updated,
     unchanged,
     missing: kept.map((message) => message.id),
+    conflicting,
     protectedMedia,
   };
 }

@@ -97,9 +97,19 @@ const MIGRATIONS: string[] = [
     updated      INTEGER NOT NULL,
     unchanged    INTEGER NOT NULL,
     -- Messages the archive has that this export no longer does
-    kept_missing INTEGER NOT NULL
+    kept_missing INTEGER NOT NULL,
+    -- Messages left as the archive had them, because the export's time for the same ID
+    -- differs: it may not be the same message
+    conflicting  INTEGER NOT NULL DEFAULT 0
   );
   CREATE INDEX imports_by_archive ON imports (archive_id);
+
+  -- What a stored file holds, to tell a changed file from the same one under its name.
+  -- NULL for a file stored before this was kept: it is worked out when first needed.
+  ALTER TABLE media ADD COLUMN sha256 TEXT;
+
+  -- Finding the archives that have a message (a link's target)
+  CREATE INDEX messages_by_id ON messages (conversation_id, id);
   `,
 ];
 

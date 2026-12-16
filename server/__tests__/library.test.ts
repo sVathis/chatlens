@@ -60,7 +60,7 @@ function snapshot(dir: string): Record<string, string> {
 
 // A read is answered at once; only a request that changes the library takes its time
 const get = (path: string, headers: Record<string, string> = {}) =>
-  createHandler({ library })(new Request(`http://chatlens.test${path}`, { headers })) as Response;
+  createHandler({ library })(new Request(`http://127.0.0.1${path}`, { headers })) as Response;
 
 describe("the database", () => {
   it("is created in the data folder and opens again as it was left", async () => {
@@ -365,11 +365,11 @@ describe("the read API", () => {
     const { id } = await store(library, skypeExport(5), "Skype");
     const handler = createHandler({ library });
     for (const method of ["POST", "PUT", "DELETE", "PATCH"]) {
-      const response = await handler(new Request(`http://chatlens.test/api/archives/${id}`, { method }));
+      const response = await handler(new Request(`http://127.0.0.1/api/archives/${id}`, { method }));
       expect(response.status).toBe(403);
     }
     // Outside the API nothing but reading is known
-    expect((await handler(new Request("http://chatlens.test/", { method: "POST" }))).status).toBe(405);
+    expect((await handler(new Request("http://127.0.0.1/", { method: "POST" }))).status).toBe(405);
     expect(listArchives(library).map((a) => a.id)).toEqual([id]);
   });
 
@@ -432,7 +432,7 @@ describe("serving the built app", () => {
     writeSourceFiles(staticDir, { "index.html": "<!doctype html>app", "assets/app.js": "console.log(1)" });
     writeSourceFiles(sourceDir, { "secret.txt": "secret" });
     const handler = createHandler({ library, staticDir });
-    const fetchPath = (path: string) => handler(new Request(`http://chatlens.test${path}`)) as Response;
+    const fetchPath = (path: string) => handler(new Request(`http://127.0.0.1${path}`)) as Response;
 
     try {
       expect(await fetchPath("/assets/app.js").text()).toBe("console.log(1)");

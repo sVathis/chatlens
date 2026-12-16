@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite";
-import { constants, mkdirSync, rmSync } from "node:fs";
+import { constants, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { copyFile, stat } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import type { ChatConversation, ChatExport, ChatPerson } from "../src/model/chat";
@@ -33,14 +33,10 @@ export function openLibrary(dataDir: string): Library {
 
   // An import the server didn't live to finish left an archive that was never listed:
   // clear it and the media copied for it away
-  const unfinished = db.query("SELECT id FROM archives WHERE state = 'importing'").all() as { id: number }[];
-  for (const { id } of unfinished) {
-    db.query("DELETE FROM archives WHERE id = ?").run(id);
-    rmSync(join(mediaDir, String(id)), { recursive: true, force: true });
-  }
+  db.query("DELETE FROM archives WHERE state = 'importing'").run();
 
   let last: Promise<unknown> = Promise.resolve();
-  return {
+  const library: Library = {
     db,
     mediaDir,
     exclusive: (work) => {
@@ -51,6 +47,9 @@ export function openLibrary(dataDir: string): Library {
     },
     close: () => db.close(),
   };
+  // And whatever any unfinished change left in the media folder
+  tidyMedia(library);
+  return library;
 }
 
 /** A file to copy into the library: its key in the export, and where it is now. */
@@ -106,13 +105,15 @@ export interface CopiedMedia {
   /** Its place under the media folder. */
   path: string;
   size: number;
+  sha256: string;
 }
 
 /**
  * Copies files into an archive's media folder, one at a time and without holding the
  * server up: this is the long part of an import. Names start with `prefix`, which the
  * caller makes unique within the archive. Nothing is ever written over; `copied` is filled
- * as it goes, so the caller can take back what was copied if something fails.
+ * as it goes, so the caller can take back what was copied if something fails. Each file's
+ * size and hash are taken from the copy.
  */
 export async function copyMedia(
   library: Library,
@@ -124,8 +125,73 @@ export async function copyMedia(
   const dir = join(library.mediaDir, String(archiveId));
   for (const [index, { key, file }] of media.entries()) {
     const name = prefix + storedName(index, key);
-    await copyFile(file, join(dir, name), constants.COPYFILE_EXCL);
-    copied.push({ key, path: `${archiveId}/${name}`, size: (await stat(file)).size });
+    const destination = join(dir, name);
+    await copyFile(file, destination, constants.COPYFILE_EXCL);
+    // Listed before it is measured, so it is taken back if measuring fails
+    const entry: CopiedMedia = { key, path: `${archiveId}/${name}`, size: 0, sha256: "" };
+    copied.push(entry);
+    // What the library now holds, not what the source held a moment ago
+    entry.size = (await stat(destination)).size;
+    entry.sha256 = await hashFile(destination);
+  }
+}
+
+/** The SHA-256 of a file's contents, read in pieces. */
+export async function hashFile(file: string): Promise<string> {
+  const hasher = new Bun.CryptoHasher("sha256");
+  const reader = Bun.file(file).stream().getReader();
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    hasher.update(value);
+  }
+  return hasher.digest("hex");
+}
+
+/**
+ * Removes a file or folder the library no longer needs, after the change that made it
+ * unneeded is already in the database. A failure here must not fail that change (it has
+ * happened): it is logged, and tidyMedia clears what is left the next time the library opens.
+ */
+export function discard(path: string): void {
+  try {
+    rmSync(path, { recursive: true, force: true });
+  } catch (error) {
+    console.error("[library] Couldn't remove what is no longer needed; it will be cleared later:", path, error);
+  }
+}
+
+/**
+ * Clears the media folder of what no row accounts for: files copied for an import that
+ * never finished, files a merge replaced, the folder of an archive that was removed.
+ * Only what the library itself can have made is touched:
+ * - in an archive's folder, a file that no media row points at;
+ * - a folder numbered like an archive this database once had, and has no more.
+ * A file a row points at is never removed, and neither is anything else found there.
+ */
+export function tidyMedia(library: Library): void {
+  const { db, mediaDir } = library;
+  const { seq } = (db.query("SELECT seq FROM sqlite_sequence WHERE name = 'archives'").get() ?? { seq: 0 }) as {
+    seq: number;
+  };
+  const archives = new Set(
+    (db.query("SELECT id FROM archives").all() as { id: number }[]).map((row) => row.id),
+  );
+  const paths = db.query("SELECT path FROM media WHERE archive_id = ?");
+
+  for (const entry of readdirSync(mediaDir, { withFileTypes: true })) {
+    if (!entry.isDirectory() || !/^[1-9][0-9]*$/.test(entry.name)) continue;
+    const id = Number(entry.name);
+    const dir = join(mediaDir, entry.name);
+    if (!archives.has(id)) {
+      // A number this database never gave out is not its folder to remove
+      if (id <= seq) discard(dir);
+      continue;
+    }
+    const referenced = new Set((paths.all(id) as { path: string }[]).map((row) => row.path));
+    for (const file of readdirSync(dir, { withFileTypes: true })) {
+      if (file.isFile() && !referenced.has(`${id}/${file.name}`)) discard(join(dir, file.name));
+    }
   }
 }
 
@@ -208,8 +274,8 @@ export function recordImport(
 ): number {
   const { id } = db
     .query(
-      `INSERT INTO imports (archive_id, source_path, export_stamp, imported_at, added, updated, unchanged, kept_missing)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+      `INSERT INTO imports (archive_id, source_path, export_stamp, imported_at, added, updated, unchanged, kept_missing, conflicting)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
     )
     .get(
       archiveId,
@@ -220,6 +286,7 @@ export function recordImport(
       counts.updated,
       counts.unchanged,
       counts.keptMissing,
+      counts.conflicting,
     ) as { id: number };
   return id;
 }
@@ -262,11 +329,17 @@ export async function storeArchive(library: Library, input: ArchiveToStore): Pro
       data.conversations.forEach((conversation, position) => {
         insertConversation(db, archiveId, position, conversation, input.preview(conversation));
       });
-      const addMedia = db.query("INSERT INTO media (archive_id, key, path, size) VALUES (?, ?, ?, ?)");
-      for (const file of copied) addMedia.run(archiveId, file.key, file.path, file.size);
+      const addMedia = db.query("INSERT INTO media (archive_id, key, path, size, sha256) VALUES (?, ?, ?, ?, ?)");
+      for (const file of copied) addMedia.run(archiveId, file.key, file.path, file.size, file.sha256);
       if (input.importRecord) {
         const added = data.conversations.reduce((sum, c) => sum + c.messages.length, 0);
-        recordImport(db, archiveId, input.importRecord, { added, updated: 0, unchanged: 0, keptMissing: 0 });
+        recordImport(db, archiveId, input.importRecord, {
+          added,
+          updated: 0,
+          unchanged: 0,
+          keptMissing: 0,
+          conflicting: 0,
+        });
       }
       db.query("UPDATE archives SET state = 'ready' WHERE id = ?").run(archiveId);
     })();
@@ -287,7 +360,8 @@ export function removeArchive(library: Library, archiveId: number): boolean {
     .query("DELETE FROM archives WHERE id = ? AND state = 'ready'")
     .run(archiveId);
   if (changes === 0) return false;
-  rmSync(join(library.mediaDir, String(archiveId)), { recursive: true, force: true });
+  // The archive is gone whatever becomes of its folder
+  discard(join(library.mediaDir, String(archiveId)));
   return true;
 }
 
@@ -334,7 +408,7 @@ export function describeArchives(library: Library): ArchiveDetails[] {
   const count = (table: string, archiveId: number) =>
     (db.query(`SELECT count(*) AS n FROM ${table} WHERE archive_id = ?`).get(archiveId) as { n: number }).n;
   const log = db.query(
-    `SELECT id, source_path, export_stamp, imported_at, added, updated, unchanged, kept_missing
+    `SELECT id, source_path, export_stamp, imported_at, added, updated, unchanged, kept_missing, conflicting
      FROM imports WHERE archive_id = ? ORDER BY id DESC`,
   );
 
@@ -349,6 +423,7 @@ export function describeArchives(library: Library): ArchiveDetails[] {
       updated: number;
       unchanged: number;
       kept_missing: number;
+      conflicting: number;
     }[];
     return {
       ...archive,
@@ -365,6 +440,7 @@ export function describeArchives(library: Library): ArchiveDetails[] {
           updated: row.updated,
           unchanged: row.unchanged,
           keptMissing: row.kept_missing,
+          conflicting: row.conflicting,
         }),
       ),
     };

@@ -213,6 +213,47 @@ describe("merging a conversation", () => {
     expect(merged.reactions).toBeUndefined();
   });
 
+  it("counts a message as updated when only its reactions changed", () => {
+    const merged = mergeConversation(
+      { messages: list(message(1), message(2), message(3)), reactions: { "1": [{ emoji: "👍", count: 1 }], "2": [{ emoji: "😂", count: 1 }] } },
+      // 1 gained a reaction, 2 lost its own, 3 never had any
+      { messages: list(message(1), message(2), message(3)), reactions: { "1": [{ emoji: "👍", count: 2 }] } },
+    );
+    expect(merged).toMatchObject({ added: 0, updated: 2, unchanged: 1 });
+  });
+
+  it("leaves a message alone when the newer export times it differently: it may be another message", () => {
+    const original = { path: "media/A/photo.jpg", status: "original" as const };
+    const old = {
+      messages: list(message(1), message(2, 2, { kind: "image", media: original }), message(3)),
+      reactions: { "2": [{ emoji: "👍", count: 1 }] },
+    };
+    const incoming = {
+      // Far outside the tolerance, and with other contents
+      messages: list(message(1), message(2, 500, { text: "somebody else's words" }), message(3)),
+      reactions: { "2": [{ emoji: "😡", count: 4 }] },
+    };
+
+    const merged = mergeConversation(old, incoming);
+
+    const kept = merged.messages.find((m) => m.id === "2")!;
+    expect(kept).toEqual(old.messages.find((m) => m.id === "2")!);
+    expect(merged.conflicting).toEqual(["2"]);
+    // Not added, updated, unchanged or missing: its own count
+    expect(merged).toMatchObject({ added: 0, updated: 0, unchanged: 2, missing: [] });
+    expect(merged.reactions).toEqual({ "2": [{ emoji: "👍", count: 1 }] });
+    expect(merged.protectedMedia).toEqual(["media/A/photo.jpg"]);
+    expect(ids(merged.messages).sort()).toEqual(["1", "2", "3"]);
+  });
+
+  it("takes a message whose time moved within the tolerance as the same message", () => {
+    const moved = { ...message(1), timestamp: message(1).timestamp + TIMESTAMP_TOLERANCE_MS, text: "edited" };
+    const merged = mergeConversation({ messages: list(message(1)) }, { messages: [moved] });
+    expect(merged.conflicting).toEqual([]);
+    expect(merged.messages[0].text).toBe("edited");
+    expect(merged.updated).toBe(1);
+  });
+
   it("changes neither list it was given", () => {
     const old = list(message(1), message(2));
     const incoming = list(message(2, 2, { text: "edited" }), message(3));

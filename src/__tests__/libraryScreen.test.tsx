@@ -7,6 +7,7 @@ import {
   setArchiveStore,
   type ArchiveDetails,
   type ArchiveStore,
+  type ConversationSummary,
   type ImportPreview,
   type ImportResult,
   type LibraryManager,
@@ -39,7 +40,7 @@ const archive = (id: string, label: string, source: "skype" | "viber" = "skype")
   messages: 1234,
   mediaFiles: 5,
   imports: [
-    { id: 1, sourcePath: "2024-12-31", exportStamp: "2024-12-31T00:00:00.000Z", importedAt: "2025-01-02T10:00:00.000Z", added: 1234, updated: 0, unchanged: 0, keptMissing: 0 },
+    { id: 1, sourcePath: "2024-12-31", exportStamp: "2024-12-31T00:00:00.000Z", importedAt: "2025-01-02T10:00:00.000Z", added: 1234, updated: 0, unchanged: 0, keptMissing: 0, conflicting: 0 },
   ],
 });
 
@@ -58,6 +59,7 @@ const previewOf = (action: ImportPreview["action"], extra: Partial<ImportPreview
   messages: 40,
   mediaFiles: 7,
   action,
+  token: `token-for-${action}`,
   ...extra,
 });
 
@@ -69,9 +71,15 @@ function library(start: { archives?: ArchiveDetails[]; sources?: SourceFolder[] 
     preview: previewOf("new") as ImportPreview | Error,
     result: null as ImportResult | Error | null,
     calls: [] as string[],
+    /** The preview token each import was asked with. */
+    tokens: [] as string[],
     /** Holds an import back until the test lets it finish. */
     release: null as (() => void) | null,
     hold: false,
+    /** What every archive is opened with. */
+    conversations: [] as ConversationSummary[],
+    /** Makes listing the archives fail, as a server that went away would. */
+    listFails: false,
   };
   const manager: LibraryManager = {
     overview: async () => {
@@ -83,8 +91,9 @@ function library(start: { archives?: ArchiveDetails[]; sources?: SourceFolder[] 
       if (state.preview instanceof Error) throw state.preview;
       return state.preview;
     },
-    runImport: async (source, path, options) => {
+    runImport: async ({ source, path, token }, options) => {
       state.calls.push(`import ${source} ${path}${options?.separate ? " separate" : ""}`);
+      state.tokens.push(token);
       if (state.hold) await new Promise<void>((resolve) => (state.release = resolve));
       if (state.result instanceof Error) throw state.result;
       const result = state.result ?? {
@@ -104,12 +113,15 @@ function library(start: { archives?: ArchiveDetails[]; sources?: SourceFolder[] 
   const opened: string[] = [];
   const backend: ArchiveStore = {
     kind: "server",
-    listArchives: async () => state.archives,
+    listArchives: async () => {
+      if (state.listFails) throw new Error("The library server answered 502.");
+      return state.archives;
+    },
     openArchive: async (archiveId) => {
       opened.push(archiveId);
       const found = state.archives.find((a) => a.id === archiveId);
       if (!found) throw new Error("The library no longer has this.");
-      return { archive: found, people: {}, conversations: [] };
+      return { archive: found, people: {}, conversations: state.conversations };
     },
     loadConversation: async () => ({ messages: [] }),
     media: () => undefined,
@@ -270,7 +282,7 @@ describe("importing from the Library screen", () => {
 
   it("shows what a merge will add, change and keep before it is confirmed", async () => {
     const { state } = library({ archives: [archive("4", "Viber · Me Synthetic", "viber")] });
-    const counts = { added: 12, updated: 3, unchanged: 25, keptMissing: 2 };
+    const counts = { added: 12, updated: 3, unchanged: 25, keptMissing: 2, conflicting: 0 };
     state.preview = previewOf("merge", { archiveId: "4", counts });
     state.result = { action: "merge", archive: archive("4", "Viber · Me Synthetic", "viber"), counts };
     await open();
@@ -302,7 +314,7 @@ describe("importing from the Library screen", () => {
 
   it("explains a refused merge, and stores the export apart only if asked", async () => {
     const { state } = library({ archives: [archive("4", "Viber · Me Synthetic", "viber")] });
-    state.preview = previewOf("refused", { archiveId: "4", refusal: { overlapping: 40, mismatched: 40 } });
+    state.preview = previewOf("refused", { archiveId: "4", refusal: { reason: "renumbered", overlapping: 40, mismatched: 40 } });
     await open();
 
     button("Import", exportRow("phone"))!.click();
@@ -353,6 +365,156 @@ describe("importing from the Library screen", () => {
     screen()!.querySelector<HTMLElement>("[data-import-confirm]")!.click();
     await waitFor(() => screen()!.querySelector("[data-import-failed]") !== null, "the second failure");
     expect(text()).toContain("Another import is running");
+  });
+});
+
+describe("an import and what was previewed", () => {
+  it("asks for the import with the token of the preview the user confirmed", async () => {
+    const { state } = library();
+    state.preview = previewOf("new", { token: "the-preview-the-user-saw" });
+    await open();
+    button("Import", exportRow("phone"))!.click();
+    await waitFor(() => screen()!.querySelector("[data-import-confirm]") !== null, "the preview");
+
+    screen()!.querySelector<HTMLElement>("[data-import-confirm]")!.click();
+    await waitFor(() => screen()!.querySelector("[data-import-done]") !== null, "the result");
+
+    expect(state.tokens).toEqual(["the-preview-the-user-saw"]);
+  });
+
+  it("says so when things changed since the preview, and imports only after a new one", async () => {
+    const { state } = library();
+    state.result = new Error("The export or the library has changed since this import was previewed. Nothing was changed. Look at the preview again before importing.");
+    await open();
+    button("Import", exportRow("phone"))!.click();
+    await waitFor(() => screen()!.querySelector("[data-import-confirm]") !== null, "the preview");
+    screen()!.querySelector<HTMLElement>("[data-import-confirm]")!.click();
+    await waitFor(() => screen()!.querySelector("[data-import-failed]") !== null, "the refusal");
+
+    expect(text()).toContain("has changed since this import was previewed");
+    expect(screen()!.querySelector("[data-import-confirm]")).toBeNull();
+
+    // Importing again starts from a preview again
+    button("Close")!.click();
+    state.result = null;
+    state.preview = previewOf("new", { token: "a-fresh-preview" });
+    button("Import", exportRow("phone"))!.click();
+    await waitFor(() => screen()!.querySelector("[data-import-confirm]") !== null, "the new preview");
+    screen()!.querySelector<HTMLElement>("[data-import-confirm]")!.click();
+    await waitFor(() => screen()!.querySelector("[data-import-done]") !== null, "the result");
+    expect(state.tokens).toEqual(["token-for-new", "a-fresh-preview"]);
+  });
+
+  it("explains an export that is older than the archive, or can't be dated", async () => {
+    const { state } = library({ archives: [archive("4", "Viber · Me Synthetic", "viber")] });
+    state.preview = previewOf("refused", {
+      archiveId: "4",
+      refusal: { reason: "older", exportedAt: "2025-10-01T00:00:00Z", archiveExportedAt: "2025-12-01T00:00:00Z" },
+    });
+    await open();
+    button("Import", exportRow("phone"))!.click();
+    await waitFor(() => screen()!.querySelector('[data-import-preview="refused"]') !== null, "the preview");
+
+    expect(text()).toContain("This export is older than the archive");
+    expect(text()).toContain("older versions of messages, names and files over newer ones");
+    expect(button("Add to the archive")).toBeUndefined();
+    expect(button("Store as a separate archive")).toBeDefined();
+
+    button("Cancel")!.click();
+    state.preview = previewOf("refused", { archiveId: "4", refusal: { reason: "undated" } });
+    button("Import", exportRow("phone"))!.click();
+    await waitFor(() => text().includes("It can't be told which is newer"), "the other explanation");
+    expect(state.calls.filter((c) => c.startsWith("import"))).toEqual([]);
+  });
+
+  it("says how many messages were left alone because the export times them differently", async () => {
+    const { state } = library({ archives: [archive("4", "Viber · Me Synthetic", "viber")] });
+    state.preview = previewOf("merge", {
+      archiveId: "4",
+      counts: { added: 1, updated: 0, unchanged: 30, keptMissing: 0, conflicting: 2 },
+    });
+    await open();
+    button("Import", exportRow("phone"))!.click();
+    await waitFor(() => screen()!.querySelector("[data-import-counts]") !== null, "the preview");
+
+    expect(screen()!.querySelector("[data-import-counts]")!.textContent).toContain(
+      "2 left as they are because the export gives them another time",
+    );
+  });
+});
+
+describe("an import into the archive on screen", () => {
+  const summary = (id: string, lastActivity: string): ConversationSummary => ({
+    id,
+    title: id,
+    lastActivity,
+    messageCount: 3,
+    preview: "",
+  });
+
+  it("reads the archive again, and stays on the conversation that was open", async () => {
+    const { state, opened } = library({ archives: [archive("4", "Viber · Me Synthetic", "viber")] });
+    state.conversations = [summary("viber:10", "2025-01-02T00:00:00Z"), summary("viber:20", "2025-01-01T00:00:00Z")];
+    await useMessageStore.getState().openArchive("4");
+    // Not the conversation the archive opens on
+    useMessageStore.getState().selectConversation("viber:20");
+    const revision = useMessageStore.getState().archiveRevision;
+    const counts = { added: 5, updated: 0, unchanged: 3, keptMissing: 0, conflicting: 0 };
+    state.preview = previewOf("merge", { archiveId: "4", counts });
+    state.result = { action: "merge", archive: archive("4", "Viber · Me Synthetic", "viber"), counts };
+    // The import brought a conversation and more messages
+    await open();
+    button("Import", exportRow("phone"))!.click();
+    await waitFor(() => button("Add to the archive") !== undefined, "the preview");
+    state.conversations = [...state.conversations, summary("viber:30", "2025-01-03T00:00:00Z")];
+
+    button("Add to the archive")!.click();
+    await waitFor(() => screen()!.querySelector('[data-import-done="merge"]') !== null, "the result");
+    await waitFor(() => opened.length === 2, "the archive to be read again");
+
+    const now = useMessageStore.getState();
+    expect(opened).toEqual(["4", "4"]);
+    expect(now.archiveId).toBe("4");
+    // What was worked out from the earlier reading is dropped
+    expect(now.archiveRevision).toBeGreaterThan(revision);
+    expect(now.conversations.map((c) => c.id)).toContain("viber:30");
+    await waitFor(() => useMessageStore.getState().selectedConversationId === "viber:20", "the open conversation");
+  });
+
+  it("leaves another archive on screen alone", async () => {
+    const { state, opened } = library({
+      archives: [archive("1", "Skype · synthetic"), archive("4", "Viber · Me Synthetic", "viber")],
+    });
+    await useMessageStore.getState().openArchive("1");
+    const counts = { added: 5, updated: 0, unchanged: 3, keptMissing: 0, conflicting: 0 };
+    state.preview = previewOf("merge", { archiveId: "4", counts });
+    state.result = { action: "merge", archive: archive("4", "Viber · Me Synthetic", "viber"), counts };
+    await open();
+
+    button("Import", exportRow("phone"))!.click();
+    await waitFor(() => button("Add to the archive") !== undefined, "the preview");
+    button("Add to the archive")!.click();
+    await waitFor(() => screen()!.querySelector('[data-import-done="merge"]') !== null, "the result");
+    await sleep(40);
+
+    expect(opened).toEqual(["1"]);
+    expect(useMessageStore.getState().archiveId).toBe("1");
+  });
+
+  it("still says the import worked when the screen can't be brought up to date after it", async () => {
+    const { state } = library();
+    await open();
+    button("Import", exportRow("phone"))!.click();
+    await waitFor(() => screen()!.querySelector("[data-import-confirm]") !== null, "the preview");
+    // The server goes away right after doing the import
+    state.listFails = true;
+
+    screen()!.querySelector<HTMLElement>("[data-import-confirm]")!.click();
+    await waitFor(() => text().includes("couldn't be brought up to date"), "the note about the screen");
+
+    expect(screen()!.querySelector('[data-import-done="new"]')).not.toBeNull();
+    expect(screen()!.querySelector("[data-import-failed]")).toBeNull();
+    expect(text()).toContain("The change was made");
   });
 });
 
@@ -438,8 +600,8 @@ describe("what the server backend asks the server", () => {
     const manager = backend.library;
 
     await manager.previewImport("viber", "phone");
-    await manager.runImport("viber", "phone", { separate: true });
-    await manager.runImport("skype", "2024");
+    await manager.runImport(previewOf("refused", { token: "t1" }), { separate: true });
+    await manager.runImport(previewOf("new", { source: "skype", path: "2024", token: "t2" }));
     await manager.removeArchive("3");
 
     expect(asked.map((a) => `${a.method} ${a.url}`)).toEqual([
@@ -451,12 +613,12 @@ describe("what the server backend asks the server", () => {
     expect(asked.every((a) => a.headers["X-ChatLens"] === "1")).toBe(true);
     expect(asked[0].headers["Content-Type"]).toBe("application/json");
     expect(asked[0].body).toEqual({ source: "viber", path: "phone" });
-    expect(asked[1].body).toEqual({ source: "viber", path: "phone", separate: true });
-    expect(asked[2].body).toEqual({ source: "skype", path: "2024", separate: false });
+    expect(asked[1].body).toEqual({ source: "viber", path: "phone", token: "t1", separate: true });
+    expect(asked[2].body).toEqual({ source: "skype", path: "2024", token: "t2", separate: false });
     expect(asked[3].body).toBeUndefined();
 
     answer = () => new Response(JSON.stringify({ error: "Another import is running." }), { status: 409 });
-    await expect(manager.runImport("viber", "phone")).rejects.toThrow("Another import is running.");
+    await expect(manager.runImport(previewOf("new"))).rejects.toThrow("Another import is running.");
     answer = () => new Response("gateway down", { status: 502 });
     await expect(manager.overview()).rejects.toThrow(/answered 502/);
     await expect(manager.removeArchive("memory:1")).rejects.toThrow(/is an upload/);

@@ -29,9 +29,10 @@ interface LibraryState {
   chooseArchive: (archiveId: string) => Promise<void>;
   /**
    * Lists the archives again, after one was imported or removed. If the archive on screen
-   * is gone, another takes its place, or the upload screen when none is left.
+   * is gone, another takes its place, or the upload screen when none is left. If it is the
+   * archive an import changed (`changedArchiveId`), it is read again.
    */
-  refresh: () => Promise<void>;
+  refresh: (changedArchiveId?: string) => Promise<void>;
   /** Whether the Library screen (importing, removing) is open. */
   screenOpen: boolean;
   openScreen: () => void;
@@ -145,20 +146,42 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     await useMessageStore.getState().openArchive(archiveId);
   },
 
-  refresh: async () => {
+  refresh: async (changedArchiveId) => {
     const store = getArchiveStore();
     if (store.kind !== "server") return;
     const archives = await store.listArchives();
     set({ archives, status: "ready", error: null });
 
-    // The archive on screen may be the one that was just removed
     const { archiveId, unloadExport, openArchive } = useMessageStore.getState();
     const onScreen = archiveId !== null && !archiveId.startsWith(MEMORY_ARCHIVE_PREFIX);
-    if (onScreen && !archives.some((archive) => archive.id === archiveId)) {
+    if (!onScreen) return;
+
+    // The archive on screen may be the one that was just removed
+    if (!archives.some((archive) => archive.id === archiveId)) {
       searches++;
       leaveLink();
       unloadExport();
       if (archives[0]) await openArchive(archives[0].id);
+      return;
+    }
+
+    // Or the one an import was just merged into: what is on screen is the archive as it
+    // was. Read it again, and go back to the conversation that was open. A link in the URL
+    // is resolved anew, so a message the import brought is found
+    if (changedArchiveId === archiveId) {
+      const before = useMessageStore.getState().selectedConversationId;
+      searched = null;
+      await openArchive(archiveId);
+      const now = useMessageStore.getState();
+      if (
+        before &&
+        !now.requestedDeepLink &&
+        now.archiveId === archiveId &&
+        now.selectedConversationId !== before &&
+        now.conversations.some((conversation) => conversation.id === before)
+      ) {
+        now.selectConversation(before);
+      }
     }
   },
 

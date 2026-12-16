@@ -20,6 +20,7 @@ export function MainContent() {
 	const { forwardedTarget, exportCopy, approvalRequest } = useDeepLinkNavigation();
 	const libraryBusy = useLibraryBusy();
 	const archiveId = useMessageStore((state) => state.archiveId);
+	const archiveRevision = useMessageStore((state) => state.archiveRevision);
 
 	// After the URL's link has been applied (above), so the library opens the archive it
 	// points into. Does nothing without a server.
@@ -101,9 +102,10 @@ export function MainContent() {
 		<Stack h="100%" gap={0} style={{ overflow: "auto" }}>
 			{errorAlert}
 			<ArchiveSwitchNotice />
-			{/* A new view for each archive: nothing about a conversation (what was processed,
-			    a search, the gallery) carries over to the same conversation in another one */}
-			<MessageView key={archiveId} />
+			{/* A new view for each archive, and for each reading of one: nothing about a
+			    conversation (what was processed, a search, the gallery) carries over to the same
+			    conversation in another archive, or as an import has since changed it */}
+			<MessageView key={`${archiveId}:${archiveRevision}`} />
 			<ExportApprovalDialog request={approvalRequest} />
 		</Stack>
 	);
