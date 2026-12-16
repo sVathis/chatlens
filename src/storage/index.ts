@@ -1,9 +1,18 @@
 import { MemoryArchiveStore } from "./memoryStore";
+import { ServerArchiveStore, hasServer } from "./serverStore";
 import { MEMORY_ARCHIVE_PREFIX, type ArchiveStore } from "./types";
 
-export type { ArchiveStore, ArchiveSummary, AvatarBackend, ConversationSummary } from "./types";
+export type {
+  ArchiveStore,
+  ArchiveSummary,
+  AvatarBackend,
+  ConversationContents,
+  ConversationSummary,
+  OpenedArchive,
+} from "./types";
 export { MEMORY_ARCHIVE_PREFIX } from "./types";
 export { MemoryArchiveStore } from "./memoryStore";
+export { ServerArchiveStore, hasServer } from "./serverStore";
 
 /**
  * Where uploaded exports are held. There is always one, whatever else is in use: an
@@ -25,6 +34,16 @@ export function getArchiveStore(): ArchiveStore {
 /** Chooses the backend, at start-up (or in a test). */
 export function setArchiveStore(store: ArchiveStore): void {
   active = store;
+}
+
+/**
+ * Finds out, once, at start-up, whether the page is served by a ChatLens server, and reads
+ * from its library if so. Anywhere else (GitHub Pages, the dev server on its own) the app
+ * stays the upload-only viewer.
+ */
+export async function connectArchiveStore(apiBase: string): Promise<ArchiveStore> {
+  if (await hasServer(apiBase)) active = new ServerArchiveStore(apiBase);
+  return active;
 }
 
 /**

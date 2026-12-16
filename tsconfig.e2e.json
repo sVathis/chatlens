@@ -22,5 +22,7 @@
     "noFallthroughCasesInSwitch": true,
     "noUncheckedSideEffectImports": true
   },
-  "include": ["e2e", "playwright.config.ts"]
+  "include": ["e2e", "playwright.config.ts"],
+  // The browser tests' server runs in Bun: tsconfig.server.json checks it
+  "exclude": ["e2e/server"]
 }

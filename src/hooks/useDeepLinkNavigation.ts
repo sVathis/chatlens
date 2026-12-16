@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { MEMORY_ARCHIVE_PREFIX, getArchiveStore } from "../storage";
 import { useMessageStore } from "../store/messageStore";
 import {
   buildDeepLinkUrl,
@@ -163,7 +164,12 @@ export function useDeepLinkNavigation(): {
             // over instead of adding another copy of the export each.
             wantsExport: () =>
               window.name === REPORT_TAB_NAME || window.name === LEGACY_REPORT_TAB_NAME,
-            getExport: () => useMessageStore.getState().exportData,
+            // Only an upload is copied: a library archive is read from the server by
+            // whichever tab wants it, and isn't whole in this one anyway
+            getExport: () => {
+              const { archiveId, exportData } = useMessageStore.getState();
+              return archiveId?.startsWith(MEMORY_ARCHIVE_PREFIX) ? exportData : null;
+            },
             exportHas: (data, target) => canShowDeepLink(data.conversations, target),
             approve: (request, signal) =>
               new Promise<boolean>((resolve) => {
@@ -196,7 +202,8 @@ export function useDeepLinkNavigation(): {
 
   // A fresh tab with a deep link but no export asks other tabs to show it
   useEffect(() => {
-    if (!hasExport && requestedDeepLink) {
+    // With a server library this tab opens the link itself, from the library
+    if (!hasExport && requestedDeepLink && getArchiveStore().kind === "memory") {
       setForwardedTarget(null);
       setExportCopy((state) => (state?.phase === "failed" ? null : state));
       bridgeRef.current?.offer(requestedDeepLink);

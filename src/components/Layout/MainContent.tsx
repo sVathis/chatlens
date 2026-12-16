@@ -1,8 +1,10 @@
 import { Alert, Button, Center, Code, Stack, Text } from "@mantine/core";
 import { IconAlertCircle, IconExternalLink, IconLink } from "@tabler/icons-react";
-import { useCallback } from "react";
+import { useCallback, useEffect } from "react";
 import { FileUpload } from "../Upload/FileUpload";
 import { useMessageStore, useExportData } from "../../store/messageStore";
+import { useLibraryBusy, useLibraryStore } from "../../store/libraryStore";
+import { LibraryNotice } from "./LibraryStart";
 import type { ChatExport } from "../../model/chat";
 import { MessageView } from "../Message/MessageView";
 import { useDeepLinkNavigation } from "../../hooks/useDeepLinkNavigation";
@@ -16,6 +18,13 @@ export function MainContent() {
 	const setNavigationError = useMessageStore((state) => state.setNavigationError);
 	const unloadExport = useMessageStore((state) => state.unloadExport);
 	const { forwardedTarget, exportCopy, approvalRequest } = useDeepLinkNavigation();
+	const libraryBusy = useLibraryBusy();
+
+	// After the URL's link has been applied (above), so the library opens the archive it
+	// points into. Does nothing without a server.
+	useEffect(() => {
+		void useLibraryStore.getState().start();
+	}, []);
 
 	const handleFileProcessed = useCallback((data: ChatExport) => {
 		setExportData(data);
@@ -64,15 +73,26 @@ export function MainContent() {
 		) : null;
 
 		return (
+			libraryBusy ? (
+				<Center h="100%">
+					<LibraryNotice />
+				</Center>
+			) : (
 			<Center h="100%" style={{ overflow: "auto" }}>
 				<Stack gap="md" py="md">
 					{errorAlert}
 					<FileUpload
 						onFileProcessed={handleFileProcessed}
-						notice={notice}
+						notice={
+							<>
+								<LibraryNotice />
+								{notice}
+							</>
+						}
 					/>
 				</Stack>
 			</Center>
+			)
 		);
 	}
 

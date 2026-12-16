@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import type { ChatConversation, ChatExport } from "../model/chat";
-import { memoryArchives } from "../storage";
+import { MEMORY_ARCHIVE_PREFIX, getStoreForArchive, memoryArchives } from "../storage";
 import type { ProcessedMessage } from "../types/messages";
 import { debugLog } from "../utils/debug";
 import type { DeepLinkTarget } from "../utils/deepLink";
@@ -43,6 +43,12 @@ interface MessageStore {
   exportData: ChatExport | null;
   /** The loaded export's ID in the archive store, which is where its media is asked for. */
   archiveId: string | null;
+  /** An archive is being read from the archive store (see openArchive). */
+  archiveOpening: boolean;
+  /** Why the archive last asked for couldn't be opened. */
+  archiveError: string | null;
+  /** The conversation whose messages couldn't be read, and why. */
+  conversationError: { conversationId: string; message: string } | null;
   swappedRoles: Record<string, boolean>;
   processedMessagesCache: ProcessedMessagesCache;
   /**
@@ -55,6 +61,13 @@ interface MessageStore {
   navigationError: NavigationError | null;
   navigationRequestCount: number;
   setExportData: (data: ChatExport) => void;
+  /**
+   * Shows an archive from the archive store. Its conversations are listed at once; each
+   * one's messages are read when it is first opened (see ChatConversation.pending).
+   */
+  openArchive: (archiveId: string) => Promise<void>;
+  /** Reads a conversation's messages, if they haven't been read yet. */
+  loadConversation: (conversationId: string) => Promise<void>;
   /** Forgets the loaded export (to load another one); keeps the requested link. */
   unloadExport: () => void;
   selectConversation: (id: string) => void;
@@ -123,7 +136,9 @@ function resolveDeepLink(
     };
   }
 
-  if (target.messageId === null) {
+  // The message can't be looked for until the conversation has been read: open the
+  // conversation, and loadConversation resolves the link again when it has
+  if (target.messageId === null || conversation.pending) {
     return { ...base, selectedConversationId: conversation.id, navigationError: null };
   }
 
@@ -159,11 +174,76 @@ function resolveDeepLink(
   };
 }
 
+/** Counts the archives asked for, so a slow answer for an earlier one is dropped. */
+let opening = 0;
+/** The conversations being read now, so none is asked for twice. */
+const reading = new Set<string>();
+
+/** Lets go of an upload that is no longer shown. A library archive stays where it is. */
+function release(archiveId: string | null) {
+  if (archiveId?.startsWith(MEMORY_ARCHIVE_PREFIX)) memoryArchives.remove(archiveId);
+}
+
+/** How many messages a conversation has, read or not. */
+export function messageCountOf(conversation: ChatConversation): number {
+  return conversation.pending?.messageCount ?? conversation.messages?.length ?? 0;
+}
+
+/** The state that shows an export: its conversations, the one opened, and the URL's link. */
+function shown(
+  data: ChatExport,
+  archiveId: string,
+  { requestedDeepLink, navigationRequestCount, navigationError }: MessageStore,
+): Partial<MessageStore> {
+  const filteredConversations = data.conversations.filter((conv) => messageCountOf(conv) > 0);
+
+  // Most recently active first
+  filteredConversations.sort(
+    (a, b) => new Date(b.lastActivity).getTime() - new Date(a.lastActivity).getTime(),
+  );
+
+  // Open the most recently active conversation, but not an emoji-only thread, which the
+  // list keeps out of the way
+  const selectedId =
+    (filteredConversations.find((c) => !c.emojiOnly) ?? filteredConversations[0])?.id || null;
+
+  // Complete the link in the URL: opened before any export was loaded, or not
+  // found in the previously loaded export
+  const navigation: Partial<NavigationState> = requestedDeepLink
+    ? resolveDeepLink(
+        requestedDeepLink,
+        data,
+        filteredConversations,
+        selectedId,
+        navigationRequestCount,
+      )
+    : {
+        navigationTarget: null,
+        // A malformed link is still worth reporting once the export is loaded
+        navigationError: navigationError?.kind === "invalid-link" ? navigationError : null,
+      };
+
+  return {
+    exportData: data,
+    archiveId,
+    archiveOpening: false,
+    archiveError: null,
+    conversationError: null,
+    conversations: filteredConversations,
+    selectedConversationId: selectedId,
+    processedMessagesCache: {},
+    ...navigation,
+  };
+}
+
 export const useMessageStore = create<MessageStore>((set, get) => ({
   conversations: [],
   selectedConversationId: null,
   exportData: null,
   archiveId: null,
+  archiveOpening: false,
+  archiveError: null,
+  conversationError: null,
   swappedRoles: {},
   processedMessagesCache: {},
   requestedDeepLink: null,
@@ -172,57 +252,129 @@ export const useMessageStore = create<MessageStore>((set, get) => ({
   navigationRequestCount: 0,
 
   setExportData: (data) => {
-    const filteredConversations = data.conversations.filter(
-      (conv) => conv.messages?.length > 0,
-    );
-
-    // Most recently active first
-    filteredConversations.sort(
-      (a, b) => new Date(b.lastActivity).getTime() - new Date(a.lastActivity).getTime(),
-    );
-
-    // Open the most recently active conversation, but not an emoji-only thread, which the
-    // list keeps out of the way
-    const selectedId =
-      (filteredConversations.find((c) => !c.emojiOnly) ?? filteredConversations[0])?.id || null;
-    const { requestedDeepLink, navigationRequestCount, navigationError, archiveId } = get();
-
+    opening++;
     // An uploaded export is held in memory, in place of the one it replaces
-    if (archiveId) memoryArchives.remove(archiveId);
+    release(get().archiveId);
     const archive = memoryArchives.add(data);
+    set(shown(data, archive.id, get()));
+  },
 
-    // Complete the link in the URL: opened before any export was loaded, or not
-    // found in the previously loaded export
-    const navigation: Partial<NavigationState> = requestedDeepLink
-      ? resolveDeepLink(
-          requestedDeepLink,
-          data,
-          filteredConversations,
-          selectedId,
-          navigationRequestCount,
-        )
-      : {
-          navigationTarget: null,
-          // A malformed link is still worth reporting once the export is loaded
-          navigationError: navigationError?.kind === "invalid-link" ? navigationError : null,
+  openArchive: async (archiveId) => {
+    const ticket = ++opening;
+    set({ archiveOpening: true, archiveError: null });
+    try {
+      const opened = await getStoreForArchive(archiveId).openArchive(archiveId);
+      // Another archive (or an upload) was asked for meanwhile
+      if (ticket !== opening) return;
+
+      const data: ChatExport = {
+        source: opened.archive.source,
+        ownerId: opened.archive.ownerId,
+        people: opened.people,
+        exportedAt: opened.archive.exportedAt,
+        conversations: opened.conversations.map(({ messageCount, preview, ...conversation }) => ({
+          ...conversation,
+          messages: [],
+          ...(messageCount > 0 ? { pending: { messageCount, preview } } : {}),
+        })),
+      };
+      const previous = get().archiveId;
+      if (previous !== archiveId) release(previous);
+      set({ ...shown(data, archiveId, get()), swappedRoles: {} });
+    } catch (error) {
+      if (ticket !== opening) return;
+      console.error("[messageStore] Couldn't open the archive:", error);
+      set({
+        archiveOpening: false,
+        archiveError: error instanceof Error ? error.message : "The archive couldn't be opened.",
+      });
+    }
+  },
+
+  loadConversation: async (conversationId) => {
+    const { archiveId, conversations } = get();
+    const key = `${archiveId}\n${conversationId}`;
+    if (!archiveId || reading.has(key)) return;
+    if (!conversations.find((c) => c.id === conversationId)?.pending) return;
+
+    reading.add(key);
+    set({ conversationError: null });
+    try {
+      const contents = await getStoreForArchive(archiveId).loadConversation(
+        archiveId,
+        conversationId,
+      );
+      set((state) => {
+        // The archive was closed or replaced while this was being read
+        if (state.archiveId !== archiveId || !state.exportData) return {};
+        const current = state.conversations.find((c) => c.id === conversationId);
+        if (!current?.pending) return {};
+
+        // eslint-disable-next-line @typescript-eslint/no-unused-vars -- read now, so no longer pending
+        const { pending, ...rest } = current;
+        const read: ChatConversation = {
+          ...rest,
+          messages: contents.messages,
+          ...(contents.reactions ? { reactions: contents.reactions } : {}),
         };
+        const replace = (c: ChatConversation) => (c.id === conversationId ? read : c);
+        const conversationList = state.conversations.map(replace);
+        const exportData = {
+          ...state.exportData,
+          conversations: state.exportData.conversations.map(replace),
+        };
+        const cache = { ...state.processedMessagesCache };
+        delete cache[conversationId];
 
-    set({
-      exportData: data,
-      archiveId: archive.id,
-      conversations: filteredConversations,
-      selectedConversationId: selectedId,
-      processedMessagesCache: {},
-      ...navigation,
-    });
+        // A link to a message here has been waiting for the messages
+        const link = state.requestedDeepLink;
+        const waiting =
+          link !== null &&
+          link.conversationId === conversationId &&
+          link.messageId !== null &&
+          state.selectedConversationId === conversationId &&
+          !state.navigationTarget &&
+          !state.navigationError;
+        return {
+          conversations: conversationList,
+          exportData,
+          processedMessagesCache: cache,
+          ...(waiting
+            ? resolveDeepLink(
+                link,
+                exportData,
+                conversationList,
+                conversationId,
+                state.navigationRequestCount,
+              )
+            : {}),
+        };
+      });
+    } catch (error) {
+      console.error("[messageStore] Couldn't read the conversation:", error);
+      if (get().archiveId === archiveId) {
+        set({
+          conversationError: {
+            conversationId,
+            message:
+              error instanceof Error ? error.message : "The conversation couldn't be read.",
+          },
+        });
+      }
+    } finally {
+      reading.delete(key);
+    }
   },
 
   unloadExport: () => {
-    const { archiveId } = get();
-    if (archiveId) memoryArchives.remove(archiveId);
+    opening++;
+    release(get().archiveId);
     set({
       exportData: null,
       archiveId: null,
+      archiveOpening: false,
+      archiveError: null,
+      conversationError: null,
       conversations: [],
       selectedConversationId: null,
       swappedRoles: {},
@@ -240,6 +392,8 @@ export const useMessageStore = create<MessageStore>((set, get) => ({
       navigationTarget:
         state.navigationTarget?.conversationId === id ? state.navigationTarget : null,
       navigationError: null,
+      // Choosing a conversation again is how reading it is tried again
+      conversationError: null,
     }));
   },
 
@@ -338,6 +492,14 @@ export const useMessageStore = create<MessageStore>((set, get) => ({
     set({ navigationError: error });
   },
 }));
+
+// Whatever opens a conversation (a click, a link, opening an archive), its messages are
+// read if they haven't been. A conversation that failed waits to be chosen again.
+useMessageStore.subscribe((state) => {
+  const id = state.selectedConversationId;
+  if (!id || state.conversationError?.conversationId === id) return;
+  if (state.conversations.find((c) => c.id === id)?.pending) void state.loadConversation(id);
+});
 
 export const useConversations = () =>
   useMessageStore((state) => state.conversations);

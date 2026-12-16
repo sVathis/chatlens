@@ -2,13 +2,14 @@ import type {
   ChatConversation,
   ChatPerson,
   MediaFiles,
+  Reaction,
   SourceId,
   SourceMessage,
 } from "../model/chat";
 
 /**
  * Where ChatLens keeps what it shows. There are two backends: in memory (an export the
- * user uploaded, gone when the tab closes) and, later, a server library that keeps
+ * user uploaded, gone when the tab closes) and a server library that keeps
  * imported exports on disk. The app reads through this interface so it doesn't need to
  * know which one it has.
  */
@@ -28,17 +29,37 @@ export interface ArchiveSummary {
   /** The exporting user's ID, which decides on which side messages appear. */
   ownerId: string;
   exportedAt: string;
+  /** What to call the archive where several are listed. An upload has none. */
+  label?: string;
 }
 
 /**
- * A conversation without its messages: what the conversation list needs. Messages are
- * loaded separately (ArchiveStore.loadMessages), so a large archive can be listed without
- * reading all of it.
+ * A conversation without its messages: what the conversation list needs, and no more.
+ * Messages and the reactions to them are loaded separately (ArchiveStore.loadConversation),
+ * so a large archive can be listed without reading all of it.
  */
-export interface ConversationSummary extends Omit<ChatConversation, "messages"> {
+export interface ConversationSummary
+  extends Omit<ChatConversation, "messages" | "reactions" | "pending"> {
   messageCount: number;
   /** One line about the newest message, as the source's adapter words it. */
   preview: string;
+}
+
+/** An archive as it is opened: everything about it except its conversations' messages. */
+export interface OpenedArchive {
+  archive: ArchiveSummary;
+  /** The participants, the owner included, by the ID messages' `from` gives. */
+  people: Record<string, ChatPerson>;
+  /** Every conversation, in the archive's own order, empty ones included. */
+  conversations: ConversationSummary[];
+}
+
+/** What is read when a conversation is opened. */
+export interface ConversationContents {
+  /** In the source's own format, newest first. */
+  messages: SourceMessage[];
+  /** Reactions to the messages, by message ID. */
+  reactions?: Record<string, Reaction[]>;
 }
 
 /**
@@ -55,14 +76,15 @@ export interface AvatarBackend {
 export interface ArchiveStore {
   readonly kind: "memory" | "server";
 
-  listArchives(): Promise<ArchiveSummary[]>;
-  /** The archive's participants, the owner included, by the ID messages' `from` gives. */
-  listPeople(archiveId: string): Promise<Record<string, ChatPerson>>;
-  /** Every conversation of the archive, in the archive's own order, empty ones included. */
-  listConversations(archiveId: string): Promise<ConversationSummary[]>;
-  /** A conversation's messages in the source's own format, newest first. */
-  loadMessages(archiveId: string, conversationId: string): Promise<SourceMessage[]>;
-  /** The archive's attachments, or nothing when it has none (a lone JSON file). */
+  /** The archives held, or only those that have a given conversation. */
+  listArchives(filter?: { conversationId?: string }): Promise<ArchiveSummary[]>;
+  /** Reads an archive, after which its attachments can be asked for (see media). */
+  openArchive(archiveId: string): Promise<OpenedArchive>;
+  loadConversation(archiveId: string, conversationId: string): Promise<ConversationContents>;
+  /**
+   * The attachments of an archive that has been opened, or nothing when it has none (a
+   * lone JSON file).
+   */
   media(archiveId: string): MediaFiles | undefined;
 
   avatars: AvatarBackend;

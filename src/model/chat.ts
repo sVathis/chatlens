@@ -62,6 +62,12 @@ export interface ChatConversation {
   shownOn?: { conversationId: string; messageIds: string[] };
   /** Reactions to this conversation's messages, by message ID. */
   reactions?: Record<string, Reaction[]>;
+  /**
+   * Set while the messages haven't been read from the archive yet (a server library reads
+   * them when the conversation is opened): `messages` is empty until then, and this says
+   * what the conversation list shows meanwhile.
+   */
+  pending?: { messageCount: number; preview: string };
   /** ISO time of the newest message, or "" when there are no messages. */
   lastActivity: string;
   /**

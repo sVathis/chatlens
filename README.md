@@ -247,6 +247,9 @@ bun run build
 bun run test
 bun run lint
 
+# Tests for the server library (they need Bun: the server uses its SQLite)
+bun run test:server
+
 # Browser tests (Chromium and Firefox; downloads the browsers once)
 bunx playwright install chromium firefox
 bun run test:e2e
@@ -255,12 +258,42 @@ bun run test:e2e
 python -m unittest discover tools -v
 ```
 
-GitHub Actions runs all of these (lint, `bun run test`, build, the Python tests and the browser tests) on every pull request and on pushes to `main`; see [`.github/workflows/ci.yml`](.github/workflows/ci.yml). It does not gate the GitHub Pages deploy. If the browser tests fail there, the run uploads the Playwright report and traces as an artifact.
+GitHub Actions runs all of these (lint, `bun run test`, `bun run test:server`, build, the Python tests and the browser tests) on every pull request and on pushes to `main`; see [`.github/workflows/ci.yml`](.github/workflows/ci.yml). It does not gate the GitHub Pages deploy. If the browser tests fail there, the run uploads the Playwright report and traces as an artifact.
 
 ### Accessing the App
 
 - **Development**: http://localhost:5173
 - **Production**: Build files in `dist/` directory
+
+### The server library (work in progress)
+
+ChatLens can also run behind a small server that keeps archives on disk, so nothing has to be uploaded and the same library is there from any browser on your network. This is being built in steps: **the server and reading from it are done; importing exports into the library, and a Docker image, are not yet.** Until importing lands the library starts empty, and the app behaves as the upload-only viewer.
+
+```
+# The server: the library's API, and the built app if there is a dist/ folder
+bun run server
+
+# In development, the dev server beside it, passing /api on to the server
+CHATLENS_API=http://127.0.0.1:4180 bun run dev
+```
+
+The server is configured from the environment:
+
+| Variable | Meaning | Default |
+|---|---|---|
+| `CHATLENS_DATA` | Folder for the database (`chatlens.db`) and the copied media | `./data` |
+| `CHATLENS_STATIC` | The built app to serve | `./dist`, if it exists |
+| `CHATLENS_HOST` | Address to listen on | `0.0.0.0` (the whole network) |
+| `PORT` | Port | `4180` |
+
+**The server has no login.** Anyone who can reach its address can read every archive in the library, so run it only on a network you trust, or set `CHATLENS_HOST=127.0.0.1` to keep it to this machine.
+
+How it behaves:
+
+- When the page is served by a ChatLens server, it opens the library instead of the upload screen: the most recently changed archive, or the one a link points into. With several archives, a picker above the conversation list switches between them.
+- An archive's conversations are listed at once; a conversation's messages are read when you open it. Pictures, videos and files are shown straight from the server.
+- Links (`#conversationId=…&messageId=…`) are unchanged, and need no export to be loaded first: any tab opens them from the library. If the linked conversation is in another archive, ChatLens switches to it.
+- The GitHub Pages site, and `bun run dev` on its own, have no server and work exactly as before.
 
 ## 🧩 How the code is organised
 
@@ -272,6 +305,8 @@ ChatLens works on a source-neutral model, so more chat apps than Skype can be ad
 - An adapter hands over each conversation's messages **newest first**, whatever order its export uses (the Skype adapter reverses a list written the other way round), because the viewer starts at the newest message and loads older ones as you scroll up.
 - The messages an adapter shows are HTML, and **`processForDisplay`** (in `src/sources/index.ts`) is where they are made safe: it sanitizes them with an allowlist (`src/utils/sanitizeHtml.ts`), so no adapter has to be trusted to do it. An adapter should still escape plain text it puts into the HTML.
 - Everything else (the conversation list, message list, search, deep links, tab sharing) uses the model and `ProcessedMessage`, and never looks inside a source's messages.
+- Where an export comes from is behind **`ArchiveStore`** ([`src/storage/types.ts`](src/storage/types.ts)), with two backends: `MemoryArchiveStore` holds an upload for as long as the page is open, and `ServerArchiveStore` reads the library a ChatLens server keeps. Which one is active is decided once at start-up (`connectArchiveStore`, by asking `api/health`); an archive's ID says which backend holds it (`getStoreForArchive`), so an upload works the same with a server present. A library archive is listed without its messages (`ChatConversation.pending`), and the message store reads a conversation when it is opened.
+- The **server** is in [`server/`](server/) and runs in Bun: `db.ts` (the SQLite schema), `library.ts` (storing and reading archives; media is copied into the data folder under names the server chooses, so nothing from an export shapes a path), `http.ts` (the read-only API and the built app) and `main.ts`. It keeps messages in their source's own format and never looks inside them.
 
 - Beyond text, a displayed message (`ProcessedMessage`, [`src/types/messages.ts`](src/types/messages.ts)) can carry a **caption**, a **quote**, an **attachment** (a voice message or file from the export), a **link** preview, a **location**, a **contact card** and **edited**/**forwarded** marks. They are optional, so a source that has none of them (Skype) is unaffected. `processForDisplay` also sanitizes `caption` and keeps a `link` only if it is an `http(s)` address.
 

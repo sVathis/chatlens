@@ -5,6 +5,7 @@ import { ColorSchemeToggle } from "../ColorSchemeToggle/ColorSchemeToggle";
 import { ConversationList } from "../Conversation/ConversationList";
 import { useConversations } from "../../store/messageStore";
 import { useLook } from "../../look";
+import { ArchivePicker } from "./LibraryStart";
 
 interface SidebarProps {
 	navbarCollapsed: boolean;
@@ -47,6 +48,7 @@ export function Sidebar({ navbarCollapsed, toggleNavbar }: SidebarProps) {
 				</Group>
 			</Group>
 		</Paper>
+			<ArchivePicker />
 			{conversations.length > 0 && (
 				<Stack px="md" pt="sm" pb="xs" gap={0} style={{ flexShrink: 0 }}>
 					<TextInput
