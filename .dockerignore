@@ -1,0 +1,28 @@
+# Nothing goes to the Docker build but what is listed here.
+#
+# ChatLens is run next to private things: exports, the library's data folder, backups of
+# either. Wherever in this folder they are kept and whatever they are called, they are
+# never sent to the builder, because everything is left out unless it is named below.
+# (The Dockerfile then copies these by name too.)
+*
+
+# What installing needs
+!package.json
+!bun.lock
+
+# What building the app needs
+!index.html
+!vite.config.ts
+!postcss.config.cjs
+!tsconfig.json
+!tsconfig.*.json
+!public
+!src
+
+# What building the server needs (it also uses src)
+!server
+
+# Tests and their fixtures are not part of the build
+src/__tests__
+server/__tests__
+server/testing

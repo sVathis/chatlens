@@ -7,6 +7,7 @@
 		"dev": "bunx --bun vite",
 		"server": "bun server/main.ts",
 		"build": "tsc -b && bunx --bun vite build",
+		"build:server": "bun build server/main.ts --target=bun --outfile=dist-server/main.js",
 		"lint": "eslint .",
 		"test": "vitest run",
 		"test:server": "bun test ./server",

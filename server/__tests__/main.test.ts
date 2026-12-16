@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { existsSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
+import viberSample from "../../src/__tests__/fixtures/viberSample.json";
 import { HEALTH } from "../http";
 import { tempDir, writeSourceFiles } from "../testing/synthetic";
 
@@ -13,13 +14,13 @@ afterEach(async () => {
 });
 
 /** Starts the server as `bun run server` does, on a free port, and waits until it answers. */
-async function start(env: Record<string, string>): Promise<string> {
+async function start(env: Record<string, string>, entry = MAIN): Promise<string> {
   // A port nothing else has: taken, then given back just before the server asks for it
   const probe = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response() });
   const port = probe.port;
   probe.stop(true);
 
-  const child = Bun.spawn([process.execPath, MAIN], {
+  const child = Bun.spawn([process.execPath, entry], {
     env: { ...process.env, CHATLENS_HOST: "127.0.0.1", PORT: String(port), ...env },
     stdout: "pipe",
     stderr: "inherit",
@@ -63,6 +64,60 @@ describe("the server as it is run", () => {
       stop = null;
       rmSync(resolve(dataDir, ".."), { recursive: true, force: true });
       rmSync(staticDir, { recursive: true, force: true });
+    }
+  });
+
+  it("works as the single file the Docker image runs, importing included", async () => {
+    // What `bun run build:server` makes: the server and everything it imports, in one file
+    const outdir = tempDir("main-bundle");
+    const built = await Bun.build({ entrypoints: [MAIN], target: "bun", outdir });
+    expect(built.success).toBe(true);
+    const dataDir = tempDir("main-data");
+    const sources = tempDir("main-sources");
+    writeSourceFiles(join(sources, "viber", "phone"), {
+      "viber_export.json": JSON.stringify(viberSample),
+      "media/Alice Example/2023-11-14_104_photo1.jpg": "photo",
+    });
+
+    try {
+      const base = await start(
+        {
+          CHATLENS_DATA: dataDir,
+          CHATLENS_STATIC: join(dataDir, "no-such-dist"),
+          CHATLENS_SOURCE_VIBER: join(sources, "viber"),
+          CHATLENS_SOURCE_SKYPE: join(sources, "skype"),
+        },
+        join(outdir, "main.js"),
+      );
+      const own = { "X-ChatLens": "1", "Content-Type": "application/json" };
+      const body = { source: "viber", path: "phone" };
+
+      const overview = (await (await fetch(`${base}/api/library`)).json()) as {
+        sources: { source: string; available: boolean; exports: { path: string }[] }[];
+      };
+      expect(overview.sources.find((s) => s.source === "viber")!.exports.map((e) => e.path)).toEqual(["phone"]);
+      // A folder that was named but isn't there is said to be missing, not read
+      expect(overview.sources.find((s) => s.source === "skype")!.available).toBe(false);
+
+      const preview = (await (
+        await fetch(`${base}/api/imports/preview`, { method: "POST", headers: own, body: JSON.stringify(body) })
+      ).json()) as { action: string; token: string };
+      expect(preview.action).toBe("new");
+      const imported = await fetch(`${base}/api/imports`, {
+        method: "POST",
+        headers: own,
+        body: JSON.stringify({ ...body, token: preview.token }),
+      });
+      expect(imported.status).toBe(200);
+
+      const [archive] = (await (await fetch(`${base}/api/archives`)).json()) as { id: string; source: string }[];
+      expect(archive.source).toBe("viber");
+      const opened = (await (await fetch(`${base}/api/archives/${archive.id}`)).json()) as { mediaKeys: string[] };
+      expect(opened.mediaKeys).toEqual(["media/Alice Example/2023-11-14_104_photo1.jpg"]);
+    } finally {
+      await stop?.();
+      stop = null;
+      for (const dir of [outdir, dataDir, sources]) rmSync(dir, { recursive: true, force: true });
     }
   });
 

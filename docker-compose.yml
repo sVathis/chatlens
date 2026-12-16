@@ -1,0 +1,74 @@
+# ChatLens with its server library. Start it with:
+#
+#   docker compose up -d --build
+#
+# Its settings come from a .env file beside this one (copy .env.example): where your
+# exports are, and who may reach it. The export folders must exist before you start it.
+#
+# Each export folder holds exports as folders: one with messages.json and media/ for
+# Skype, one with viber_export.json and media/ for Viber. They are mounted read-only:
+# ChatLens can read them and nothing else.
+
+services:
+  chatlens:
+    build: .
+    image: chatlens:local
+    container_name: chatlens
+    restart: unless-stopped
+
+    ports:
+      # THERE IS NO LOGIN: whoever can reach this port can read every archive, import
+      # exports and delete archives.
+      #
+      # Without CHATLENS_BIND_IP only this machine can (127.0.0.1). To use ChatLens from
+      # the other devices on your network, set CHATLENS_BIND_IP=0.0.0.0 in .env (as
+      # .env.example does), or one address of this machine to publish it on that alone.
+      - "${CHATLENS_BIND_IP:-127.0.0.1}:${CHATLENS_PORT:-4180}:4180"
+
+    environment:
+      # Names you reach ChatLens by other than an IP address, comma-separated (for
+      # example the name your router gives this machine). Inside a container the server
+      # can't know the machine's own name, so a name has to be listed here to be answered.
+      # This keeps other websites from reaching the server through your browser; it is
+      # not a login.
+      CHATLENS_ALLOWED_HOSTS: "${CHATLENS_ALLOWED_HOSTS:-}"
+
+    volumes:
+      # The library: its database and the media copied into it. Keep this volume.
+      - type: volume
+        source: chatlens-data
+        target: /data
+      # Your exports, read-only. A folder that isn't there is an error, not an empty
+      # folder made in its place: a mistyped path, or a network drive that isn't mounted,
+      # should not look like "no exports".
+      - type: bind
+        source: "${CHATLENS_SKYPE_EXPORTS:-./exports/skype}"
+        target: /sources/skype
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: "${CHATLENS_VIBER_EXPORTS:-./exports/viber}"
+        target: /sources/viber
+        read_only: true
+        bind:
+          create_host_path: false
+      # Reserved for Gmail (Google Takeout): mounted, listed, and not read yet
+      - type: bind
+        source: "${CHATLENS_GMAIL_EXPORTS:-./exports/gmail}"
+        target: /sources/gmail
+        read_only: true
+        bind:
+          create_host_path: false
+
+    # The server writes to /data and nowhere else
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  chatlens-data:
