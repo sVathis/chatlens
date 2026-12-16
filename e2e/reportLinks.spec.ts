@@ -72,6 +72,9 @@ for (const baseUrl of [
     const last = FINDINGS.length - 1;
     const lastMessage = linkedMessage(chatLens, FINDINGS[last].messageId);
     await expect(lastMessage).toBeInViewport();
+    // The message is in view before the list has finished scrolling to it, and until it
+    // has, the list puts back any scroll away from it
+    await expect(lastMessage).toHaveAttribute("data-deeplink-settled", "true");
     await chatLens
       .locator("[data-message-scroll-container]")
       .evaluate((element) => element.scrollTo(0, element.scrollHeight));
