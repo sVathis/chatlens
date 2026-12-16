@@ -16,13 +16,28 @@ export interface ViberMedia {
   durationMs?: number;
 }
 
+/**
+ * What is known about a call. ViberPC-Export doesn't write any of it yet (its README
+ * reserves `call` with `durationMs`, `video` and `missed`); it is read when present, so
+ * an exporter that learns to write it needs no new ChatLens.
+ */
+export interface ViberCall {
+  durationMs?: number;
+  video?: boolean;
+  missed?: boolean;
+  /** Rang here too, and was answered on another of the owner's devices. */
+  answeredElsewhere?: boolean;
+  /** Whether the other party rang the owner. Without it, `outgoing` says who rang. */
+  incoming?: boolean;
+}
+
 export interface ViberMessage {
   id: number;
   /** Epoch milliseconds. */
   timestamp: number;
   /** Not on calls. */
   authorId?: number;
-  /** Not on calls. */
+  /** Not on calls, whose direction the exporter doesn't know yet. */
   outgoing?: boolean;
   /** Calls only: the other party. */
   peerId?: number;
@@ -39,6 +54,8 @@ export interface ViberMessage {
   reactions?: { others?: Record<string, number>; self?: string };
   location?: { lat?: number; lon?: number };
   contact?: ViberContact;
+  /** Calls only, and not written yet (see ViberCall). */
+  call?: ViberCall;
 }
 
 /** Viber's own reaction records (1:1 chats), kept apart from the messages. */
@@ -101,4 +118,9 @@ export interface ViberMsg {
   forwarded?: boolean;
   location?: { lat?: number; lon?: number };
   contact?: ViberContact;
+  /**
+   * Calls only: what the export says about the call. `outgoing` is the export's own
+   * `outgoing` (whose side of the chat Viber shows the call on), absent when it has none.
+   */
+  call?: ViberCall & { outgoing?: boolean };
 }

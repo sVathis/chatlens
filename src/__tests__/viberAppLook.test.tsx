@@ -176,6 +176,79 @@ describe("Viber messages on screen", () => {
     expect(call.querySelector("svg")).not.toBeNull();
   });
 
+  it("show a call the export says nothing about in the middle, with a phone and no arrow", async () => {
+    await renderBubbles(DIRECT);
+    const call = bubble("113").querySelector<HTMLElement>("[data-viber-call]")!;
+    expect(call.hasAttribute("data-center-pill")).toBe(true);
+    expect(call.hasAttribute("data-call-side")).toBe(false);
+    expect(call.querySelector("[data-call-direction]")).toBeNull();
+    expect(call.querySelector("[data-call-icon]")?.getAttribute("data-call-icon")).toBe("phone");
+  });
+
+  it("show a call answered on another device as Viber does: on my side, with an incoming arrow and a camera", async () => {
+    await renderBubbles(DIRECT, (data) => {
+      Object.assign(data.chats.find((c) => c.id === 10)!.messages.find((m) => m.id === 113)!, {
+        outgoing: true,
+        call: { answeredElsewhere: true, incoming: true, video: true },
+        reactions: { others: { "2": 1 } },
+      });
+    });
+    const row = bubble("113");
+    const call = row.querySelector<HTMLElement>("[data-viber-call]")!;
+    expect(call.getAttribute("data-call-side")).toBe("end");
+    expect(call.hasAttribute("data-center-pill")).toBe(false);
+    expect((call.parentElement as HTMLElement).style.textAlign).toBe("right");
+    expect(call.textContent).toContain("Answered on another device");
+    const arrow = call.querySelector("[data-call-direction]")!;
+    expect(arrow.getAttribute("data-call-direction")).toBe("incoming");
+    expect(arrow.getAttribute("aria-label")).toBe("Incoming");
+    // The arrow is before the time, on the line under the text
+    const time = call.querySelector("[data-call-time]")!;
+    expect(arrow.compareDocumentPosition(time) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(time.textContent).toMatch(/^\d{1,2} [A-Z][a-z]+ \d{4}, \d{1,2}:\d\d:\d\d [AP]M$/);
+    expect(call.querySelector("[data-call-icon]")?.getAttribute("data-call-icon")).toBe("video");
+    // A call entry, not a message: no bubble of text and no heart
+    expect(row.querySelector("[data-viber-heart]")).toBeNull();
+    expect(row.querySelector("[data-viber-bubble]")).toBeNull();
+    // Its reactions are on its side too
+    expect(row.querySelector<HTMLElement>("[data-reactions]")?.style.getPropertyValue("--group-justify")).toBe(
+      "flex-end",
+    );
+  });
+
+  it("show an outgoing call from the other person's side when the export puts it there", async () => {
+    await renderBubbles(DIRECT, (data) => {
+      Object.assign(data.chats.find((c) => c.id === 10)!.messages.find((m) => m.id === 113)!, {
+        outgoing: false,
+        call: { incoming: false },
+      });
+    });
+    const call = bubble("113").querySelector<HTMLElement>("[data-viber-call]")!;
+    expect(call.getAttribute("data-call-side")).toBe("start");
+    expect(call.textContent).toContain("Outgoing call");
+    expect(call.querySelector("[data-call-direction]")?.getAttribute("aria-label")).toBe("Outgoing");
+    expect(call.querySelector("[data-call-icon]")?.getAttribute("data-call-icon")).toBe("phone");
+  });
+
+  it("find a call by what it says, and a message the exporter could not read by its note", () => {
+    const chat = loadExport((data) => {
+      Object.assign(data.chats.find((c) => c.id === 10)!.messages.find((m) => m.id === 113)!, {
+        outgoing: true,
+        call: { answeredElsewhere: true },
+      });
+    });
+    const conversation = chat.conversations.find((c) => c.id === DIRECT)!;
+    const messages = processForDisplay(viberSource, conversation.messages, {
+      ownerId: chat.ownerId,
+      swapped: false,
+      mediaFiles: chat.mediaFiles,
+    });
+    const found = (query: string) => filterMessages(messages, query).map((m) => m.id);
+    expect(found("another device")).toEqual(["113"]);
+    expect(found("not in this export")).toContain("115");
+    expect(found("[system message]")).toEqual([]);
+  });
+
   it("show the picture chosen for someone in a group beside their messages", async () => {
     await renderBubbles(GROUP);
     await useAvatarStore

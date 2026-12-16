@@ -311,3 +311,65 @@ test("a Viber quote takes you to the quoted message, by mouse and by keyboard", 
   await expect(row(1001)).toBeInViewport();
   await expect(row(1001)).toContainText("The first quoted message");
 });
+
+test("a call is shown as Viber shows it when the export says what it was, and never as a placeholder", async ({ page }, testInfo) => {
+  // What a later ViberPC-Export may write for a call (`outgoing` and `call`), and what
+  // today's writes for a message it cannot read: a system message with a placeholder text
+  const chat = structuredClone(data);
+  chat.chats[0].messages = [
+    text("alice", at(22, 6), "A synthetic message before the calls."),
+    { id: 5001, timestamp: at(22, 10), authorId: 1, outgoing: true, kind: "system", text: "[system message]" },
+    { id: 5002, timestamp: at(22, 20), peerId: 2, kind: "call", outgoing: false, call: { missed: true } },
+    {
+      id: 5003,
+      timestamp: at(23, 47),
+      peerId: 2,
+      kind: "call",
+      outgoing: true,
+      call: { answeredElsewhere: true, incoming: true, video: true },
+    },
+  ];
+
+  for (const width of [1400, 320]) {
+    await page.setViewportSize({ width, height: 820 });
+    await page.goto(CHATLENS_E2E_BASE_URL);
+    await uploadInput(page).setInputFiles({ ...upload, buffer: Buffer.from(JSON.stringify(chat)) });
+    const row = (id: number) => page.locator(`[data-message-id="${id}"]`);
+    const answered = row(5003).locator("[data-viber-call]");
+    await expect(answered).toContainText("Answered on another device");
+    await expect(answered.locator("[data-call-time]")).toHaveText("24 May 2023, 11:47:00 PM");
+    await expect(answered.locator("[data-call-direction]")).toHaveAttribute("data-call-direction", "incoming");
+    await expect(answered.locator("[data-call-icon]")).toHaveAttribute("data-call-icon", "video");
+    await expect(answered).toHaveCSS("background-color", "rgb(117, 116, 119)");
+    const missed = row(5002).locator("[data-viber-call]");
+    await expect(missed).toContainText("Missed call");
+    await expect(missed.locator("[data-call-icon]")).toHaveAttribute("data-call-icon", "phone");
+    // A call has no heart; the one message has
+    await expect(page.locator("[data-viber-heart]")).toHaveCount(1);
+    // The message the exporter could not read says so, in the middle
+    await expect(row(5001).locator("[data-center-pill]")).toHaveText("Call or notice — details not in this export");
+    await expect(page.getByText("[system message]")).toHaveCount(0);
+
+    // Mine at the right of the chat, the other person's at the left, both inside it,
+    // measured in the same instant
+    const sides = await page.locator("[data-message-scroll-container]").evaluate((pane) => {
+      const box = pane.getBoundingClientRect();
+      const of = (id: number) =>
+        pane.querySelector(`[data-message-id="${id}"] [data-viber-call]`)!.getBoundingClientRect();
+      const [mine, theirs] = [of(5003), of(5002)];
+      const time = pane.querySelector('[data-message-id="5003"] [data-call-time]')!.getBoundingClientRect();
+      return {
+        mineFromRight: Math.round(box.right - mine.right),
+        theirsFromLeft: Math.round(theirs.left - box.left),
+        mineInside: mine.left >= box.left,
+        theirsInside: theirs.right <= box.right,
+        timeInside: time.left >= mine.left && time.right <= mine.right,
+      };
+    });
+    expect(sides.mineFromRight).toBeLessThan(40);
+    expect(sides.theirsFromLeft).toBeLessThan(40);
+    expect(sides).toMatchObject({ mineInside: true, theirsInside: true, timeInside: true });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.screenshot({ path: testInfo.outputPath(`viber-calls-${width}.png`) });
+  }
+});

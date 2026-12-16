@@ -23,8 +23,41 @@ const KIND_LABEL: Record<string, string> = {
 const isNumber = (value: unknown): value is number =>
   typeof value === "number" && Number.isFinite(value);
 
-function callText(message: ViberMsg): string {
-  return message.peerName ? `Call with ${escapeHtml(message.peerName)}` : "Call";
+/**
+ * What ViberPC-Export writes as the text of a message whose type it doesn't know and
+ * that has no text of its own: a call answered on another device is one, and so are
+ * other notices of Viber's. It says nothing, so it is never shown as it is.
+ */
+const NO_TEXT = "[system message]";
+const UNREAD_NOTICE = "Call or notice";
+
+/** Whether the other party rang, when the export says who did. */
+function callDirection(message: ViberMsg): "incoming" | "outgoing" | undefined {
+  const call = message.call;
+  if (typeof call?.incoming === "boolean") return call.incoming ? "incoming" : "outgoing";
+  if (typeof call?.outgoing === "boolean") return call.outgoing ? "outgoing" : "incoming";
+  return undefined;
+}
+
+/**
+ * A call in Viber's words ("Answered on another device", "Missed call", "Incoming video
+ * call"), as plain text. An export that says nothing about the call names who it was with.
+ */
+function callLabel(message: ViberMsg): string {
+  const call = message.call;
+  const direction = callDirection(message);
+  const video = call?.video === true ? "video " : "";
+  let label: string;
+  if (call?.answeredElsewhere === true) label = "Answered on another device";
+  else if (call?.missed === true) label = direction === "outgoing" ? "No answer" : `Missed ${video}call`;
+  else if (direction) label = `${direction === "incoming" ? "Incoming" : "Outgoing"} ${video}call`;
+  else {
+    const kind = video ? "Video call" : "Call";
+    label = message.peerName ? `${kind} with ${message.peerName}` : kind;
+  }
+  // A call that was never answered has no length worth showing
+  const length = call?.durationMs ? formatDuration(call.durationMs) : "";
+  return length ? `${label} · ${length}` : label;
 }
 
 /** The content (HTML) of a message that has nothing to show but a note that it is missing. */
@@ -68,13 +101,27 @@ function processMessage(
   switch (message.kind) {
     case "call":
       shown.type = "call";
-      shown.content = callText(message);
+      shown.content = escapeHtml(callLabel(message));
       delete shown.quote;
+      if (message.call) {
+        const direction = callDirection(message);
+        const sided = typeof message.call.outgoing === "boolean";
+        shown.call = {
+          ...(direction ? { direction } : {}),
+          ...(message.call.video === true ? { video: true } : {}),
+          ...(sided ? { sided } : {}),
+        };
+        // The side Viber shows the call on, which a swapped view mirrors like any message
+        if (sided) shown.isOwner = message.call.outgoing !== swapped;
+      }
       break;
 
     case "system":
       shown.type = "system";
-      shown.content = escapeHtml(message.text ?? "System message");
+      shown.content =
+        message.text && message.text !== NO_TEXT
+          ? escapeHtml(message.text)
+          : `<em>${UNREAD_NOTICE} — details not in this export</em>`;
       break;
 
     case "image":
@@ -181,7 +228,13 @@ export function viberPreview(message: ViberMsg | undefined): string {
   const caption = message.caption ? ` ${message.caption}` : "";
   switch (message.kind) {
     case "call":
-      return `${KIND_LABEL.call}${message.peerName ? ` ${message.peerName}` : ""}`;
+      return message.call
+        ? oneLine(`\u{1F4DE} ${callLabel(message)}`, PREVIEW_MAX_LENGTH)
+        : `${KIND_LABEL.call}${message.peerName ? ` ${message.peerName}` : ""}`;
+    case "system":
+      return message.text && message.text !== NO_TEXT
+        ? oneLine(message.text, PREVIEW_MAX_LENGTH)
+        : UNREAD_NOTICE;
     case "image":
     case "video":
       return oneLine(`${KIND_LABEL[message.kind]}${caption}`, PREVIEW_MAX_LENGTH);
