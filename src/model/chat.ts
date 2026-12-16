@@ -85,6 +85,9 @@ export interface ChatConversation {
  */
 export const SESSION_AVATAR_PREFIX = "session:";
 
+/** A profile picture doesn't need more; this keeps a stray huge file out of where they are kept. */
+export const MAX_AVATAR_BYTES = 5 * 1024 * 1024;
+
 /** What the export says about a participant, beyond what their messages carry. */
 export interface ChatPerson {
   name?: string;

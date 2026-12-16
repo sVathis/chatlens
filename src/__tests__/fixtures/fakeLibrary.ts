@@ -16,6 +16,16 @@ export interface FakeLibrary {
   failing: { pattern: RegExp; status: number } | null;
   /** Makes every answer wait this long. */
   delayMs: number;
+  /**
+   * Makes requests whose path and query match go wrong as a network does, until cleared:
+   * "network" never answers (the request is rejected), "body" answers and then breaks
+   * off while the answer is being read.
+   */
+  breaking: { pattern: RegExp; how: "network" | "body" } | null;
+  /** The contact pictures the server keeps, by key. */
+  pictures: Map<string, Blob>;
+  /** Every request that changes something: its method, path and the headers it came with. */
+  changes: { method: string; path: string; headers: Record<string, string> }[];
 }
 
 export interface FakeArchive {
@@ -40,9 +50,32 @@ export function fakeLibrary(archives: FakeArchive[]): FakeLibrary {
     };
   };
 
-  function answer(url: URL): Response {
+  /** Contact pictures, with the server's rules: a real key, and only what it takes for a picture. */
+  function answerAvatars(url: URL, path: string[], init?: RequestInit): Response {
+    if (path.length === 1) return json([...library.pictures.keys()].sort().map((key) => ({ key })));
+    const key = url.searchParams.get("key") ?? "";
+    const method = init?.method ?? "GET";
+    if (method === "GET") {
+      const picture = library.pictures.get(key);
+      return picture ? new Response(picture) : json({ error: "Picture not found" }, 404);
+    }
+    if (key === "" || key.startsWith("session:")) return json({ error: "A picture needs a key." }, 400);
+    if (method === "DELETE") {
+      library.pictures.delete(key);
+      return json({ removed: key });
+    }
+    const body = init?.body;
+    if (!(body instanceof Blob) || body.type === "image/svg+xml") {
+      return json({ error: "That isn't a picture ChatLens can keep (PNG, JPEG, GIF, WebP, AVIF or BMP)." }, 415);
+    }
+    library.pictures.set(key, body);
+    return json({ key });
+  }
+
+  function answer(url: URL, init?: RequestInit): Response {
     const path = url.pathname.replace(/^\/api\//, "").split("/");
     if (path[0] === "health") return json({ app: "chatlens", api: 1 });
+    if (path[0] === "avatars") return answerAvatars(url, path, init);
     if (path[0] !== "archives") return json({ error: "Endpoint not found" }, 404);
 
     if (path.length === 1) {
@@ -106,14 +139,31 @@ export function fakeLibrary(archives: FakeArchive[]): FakeLibrary {
     requests: [],
     failing: null,
     delayMs: 0,
-    store: new ServerArchiveStore("/api/", async (input) => {
+    breaking: null,
+    pictures: new Map(),
+    changes: [],
+    store: new ServerArchiveStore("/api/", async (input, init) => {
       const url = new URL(input, "http://chatlens.test");
       library.requests.push(url.pathname + url.search);
+      if (init?.method && init.method !== "GET") {
+        library.changes.push({
+          method: init.method,
+          path: url.pathname + url.search,
+          headers: (init.headers ?? {}) as Record<string, string>,
+        });
+      }
       if (library.delayMs) await new Promise((resolve) => setTimeout(resolve, library.delayMs));
       if (library.failing?.pattern.test(url.pathname)) {
         return json({ error: "Synthetic failure" }, library.failing.status);
       }
-      return answer(url);
+      const breaking = library.breaking?.pattern.test(url.pathname + url.search) ? library.breaking.how : null;
+      if (breaking === "network") throw new TypeError("Failed to fetch");
+      const response = answer(url, init);
+      if (breaking === "body") {
+        const cutShort = () => Promise.reject(new TypeError("The connection was closed before the answer was complete"));
+        return Object.assign(response, { blob: cutShort, json: cutShort, text: cutShort });
+      }
+      return response;
     }),
   };
   return library;

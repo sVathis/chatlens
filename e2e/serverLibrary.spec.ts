@@ -121,6 +121,50 @@ test("shows a picture straight from the server", async ({ page }) => {
     .toBe(1);
 });
 
+test("a picture chosen for a contact is kept by the server, and shows in another browser", async ({ page, browser }) => {
+  // A real 1x1 PNG
+  const picture = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
+    "base64",
+  );
+  const link = pythonStyleUrl(CHATLENS_E2E_LIBRARY_URL, {
+    conversationId: SKYPE_CONVERSATION,
+    messageId: skypeMessage(20),
+  });
+  const withPicture = (target: Page) => target.locator("[data-contact-avatar][data-has-picture]");
+  const stored: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "PUT" && new URL(request.url()).pathname === "/api/avatars/picture") stored.push(request.url());
+  });
+
+  await page.goto(link);
+  await expect(linkedMessage(page, skypeMessage(20))).toBeVisible();
+  await page.getByRole("button", { name: /^Picture of / }).first().click();
+  const chooser = page.waitForEvent("filechooser");
+  // "Change" when the other browser these tests run in got here first: they share the server
+  await page.getByRole("menuitem", { name: /^(Choose|Change) picture…$/ }).click();
+  await (await chooser).setFiles({ name: "face.png", mimeType: "image/png", buffer: picture });
+
+  await expect(withPicture(page).first()).toBeVisible();
+  // Sent to the server, and not marked as lasting only until the page closes
+  await expect.poll(() => stored.length).toBe(1);
+  await expect(page.locator("[data-contact-avatar][data-picture-unsaved]")).toHaveCount(0);
+
+  // A browser that has never been here: nothing of its own to show it from
+  const elsewhere = await browser.newContext();
+  try {
+    const other = await elsewhere.newPage();
+    await other.goto(link);
+    await expect(linkedMessage(other, skypeMessage(20))).toBeVisible();
+    await expect(withPicture(other).first()).toBeVisible();
+    await expect
+      .poll(() => withPicture(other).first().locator("img").evaluate((img: HTMLImageElement) => img.naturalWidth))
+      .toBe(1);
+  } finally {
+    await elsewhere.close();
+  }
+});
+
 test("an export opened by hand is shown beside the library, and the library is a choice away", async ({ page }) => {
   await page.goto(pythonStyleUrl(CHATLENS_E2E_LIBRARY_URL, { conversationId: "8:nobody", messageId: "1" }));
   // No archive has the conversation: the link's error offers to load another export

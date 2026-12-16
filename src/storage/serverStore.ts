@@ -1,10 +1,10 @@
 import type { MediaFiles, RemoteMediaFile } from "../model/chat";
-import { browserAvatars } from "./browserAvatars";
 import {
   MEMORY_ARCHIVE_PREFIX,
   type ArchiveFilter,
   type ArchiveStore,
   type ArchiveSummary,
+  type AvatarBackend,
   type ConversationContents,
   type ImportPreview,
   type ImportResult,
@@ -26,8 +26,42 @@ type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
  */
 export class ServerArchiveStore implements ArchiveStore {
   readonly kind = "server";
-  // Contact pictures stay in this browser for now
-  readonly avatars = browserAvatars;
+
+  /**
+   * Contact pictures are kept by the server, with the library: chosen in one browser, they
+   * are there in every other. The server decides what it keeps (a real picture, of a
+   * reasonable size, under a key that names someone beyond this page), and a refusal
+   * comes back as a rejection, which the avatar store shows as "not saved".
+   */
+  readonly avatars: AvatarBackend = {
+    readAll: async () => {
+      // Not being able to list them at all is a failure, and is thrown: the caller tries
+      // again later. It is not the same as a library with no pictures
+      const entries = await this.read<{ key: string }[]>("avatars");
+      const pictures: Record<string, Blob> = {};
+      // Each on its own: a picture that can't be fetched or read (the server refuses, the
+      // network drops, the answer is cut short) is left out, and costs none of the others
+      const results = await Promise.allSettled(
+        entries.map(async ({ key }) => {
+          const response = await this.fetchFn(this.apiBase + pictureUrl(key));
+          if (response.ok) pictures[key] = await response.blob();
+        }),
+      );
+      for (const [index, result] of results.entries()) {
+        if (result.status === "rejected") {
+          console.warn("[avatars] Couldn't read the picture for", entries[index].key, result.reason);
+        }
+      }
+      return pictures;
+    },
+    put: async (key, picture) => {
+      await this.change("PUT", pictureUrl(key), picture);
+      return true;
+    },
+    remove: async (key) => {
+      await this.change("DELETE", pictureUrl(key));
+    },
+  };
 
   private mediaByArchive = new Map<string, MediaFiles>();
 
@@ -56,15 +90,22 @@ export class ServerArchiveStore implements ArchiveStore {
    * the server takes no change without it (see isOwnRequest in server/http.ts). A refusal
    * comes back in the server's own words, which are written for the user.
    */
-  private async change<T>(method: "POST" | "DELETE", path: string, body?: unknown): Promise<T> {
+  private async change<T>(method: "POST" | "PUT" | "DELETE", path: string, body?: unknown): Promise<T> {
+    // A file goes as it is; anything else as JSON
+    const sent =
+      body === undefined
+        ? {}
+        : body instanceof Blob
+          ? { type: body.type || "application/octet-stream", body }
+          : { type: "application/json", body: JSON.stringify(body) };
     const response = await this.fetchFn(this.apiBase + path, {
       method,
       headers: {
         Accept: "application/json",
         "X-ChatLens": "1",
-        ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+        ...("type" in sent ? { "Content-Type": sent.type } : {}),
       },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      ...("body" in sent ? { body: sent.body } : {}),
     });
     if (!response.ok) {
       const said = (await response.json().catch(() => null)) as { error?: unknown } | null;
@@ -128,6 +169,9 @@ export class ServerArchiveStore implements ArchiveStore {
     return this.mediaByArchive.get(archiveId);
   }
 }
+
+/** Where a key's picture is, from the API's base. Keys hold colons, plus signs and more. */
+const pictureUrl = (key: string) => `avatars/picture?key=${encodeURIComponent(key)}`;
 
 /** A server archive's ID as part of a URL. An upload's ID never gets this far. */
 function archivePath(archiveId: string): string {
