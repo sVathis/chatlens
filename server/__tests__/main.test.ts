@@ -56,7 +56,8 @@ describe("the server as it is run", () => {
       expect(existsSync(join(dataDir, "chatlens.db"))).toBe(true);
       expect(existsSync(join(dataDir, "media"))).toBe(true);
       expect(await (await fetch(`${base}/`)).text()).toBe("<!doctype html>built app");
-      expect((await fetch(`${base}/api/archives`, { method: "POST" })).status).toBe(405);
+      // A request to change the library that isn't the app's own is turned away
+      expect((await fetch(`${base}/api/imports`, { method: "POST" })).status).toBe(403);
     } finally {
       await stop?.();
       stop = null;

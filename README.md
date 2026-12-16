@@ -267,11 +267,12 @@ GitHub Actions runs all of these (lint, `bun run test`, `bun run test:server`, b
 
 ### The server library (work in progress)
 
-ChatLens can also run behind a small server that keeps archives on disk, so nothing has to be uploaded and the same library is there from any browser on your network. This is being built in steps: **the server and reading from it are done; importing exports into the library, and a Docker image, are not yet.** Until importing lands the library starts empty, and the app behaves as the upload-only viewer.
+ChatLens can also run behind a small server that keeps archives on disk, so an export is imported once and the same library is there from any browser on your network. This is being built in steps: **the server, reading from it, and importing Skype and Viber exports are done; a Docker image, contact pictures on the server and Gmail are not yet.**
 
 ```
-# The server: the library's API, and the built app if there is a dist/ folder
-bun run server
+# The server: the library's API, and the built app if there is a dist/ folder.
+# The source folders are where it looks for exports to import; it only reads them.
+CHATLENS_SOURCE_SKYPE=/path/to/skype-exports CHATLENS_SOURCE_VIBER=/path/to/viber-exports bun run server
 
 # In development, the dev server beside it, passing /api on to the server
 CHATLENS_API=http://127.0.0.1:4180 bun run dev
@@ -282,11 +283,47 @@ The server is configured from the environment:
 | Variable | Meaning | Default |
 |---|---|---|
 | `CHATLENS_DATA` | Folder for the database (`chatlens.db`) and the copied media | `./data` |
+| `CHATLENS_SOURCE_SKYPE` | Folder with Skype exports to import (each a folder with `messages.json` and `media/`) | none: nothing to import |
+| `CHATLENS_SOURCE_VIBER` | Folder with Viber exports to import (each a folder with `viber_export.json` and `media/`) | none: nothing to import |
+| `CHATLENS_SOURCE_GMAIL` | Reserved for Gmail (Google Takeout). Listed in the Library screen, but nothing in it is read yet | none |
 | `CHATLENS_STATIC` | The built app to serve | `./dist`, if it exists |
 | `CHATLENS_HOST` | Address to listen on | `0.0.0.0` (the whole network) |
+| `CHATLENS_ALLOWED_HOSTS` | Names the server answers to, comma-separated, beyond its IP addresses, `localhost` and the machine's own name (and `name.local`). `*` answers to any name | none |
 | `PORT` | Port | `4180` |
 
-**The server has no login.** Anyone who can reach its address can read every archive in the library, so run it only on a network you trust, or set `CHATLENS_HOST=127.0.0.1` to keep it to this machine.
+**The server has no login.** Anyone who can reach its address can read every archive in the library, and import or remove archives, so run it only on a network you trust, or set `CHATLENS_HOST=127.0.0.1` to keep it to this machine. A request that changes the library must come from the ChatLens page itself, so another website open in your browser can't import or remove anything.
+
+The server only answers when it is addressed by an IP address, `localhost` or the machine's own name. That stops a website from reaching it through a domain name of its own that it has pointed at your server (DNS rebinding). If you reach ChatLens by another name, say one your router gives it, list it in `CHATLENS_ALLOWED_HOSTS`; otherwise the server answers 403.
+
+#### Importing
+
+Importing is by hand, from the **Library** screen (the books icon above the conversation list). It lists the exports found in the source folders (the folder itself, or folders up to two levels inside it) and the archives already imported, each with its import history. **Rescan** lists the folders again.
+
+Pressing **Import** first shows what would happen, and nothing is written until you confirm:
+
+- **Skype** exports are stored once. The same export (same account and export date) is recognised and skipped, wherever it is. A later export of the same account becomes an archive of its own.
+- **Viber** exports of the same account (told by the owner's phone number) are merged into one archive:
+  - messages only the newer export has are added;
+  - a message both have is taken from the newer export (it may have been edited), unless the two exports give it times more than 5 seconds apart: then it may not be the same message, and the archive's is left as it is;
+  - **a message the newer export no longer has is kept.** Viber can only export what is still on the PC, so nothing is lost by importing a later, shorter export;
+  - an original media file replaces a thumbnail, never the other way round, and media a kept message uses is never replaced;
+  - names, numbers and chat titles follow the newer export.
+- A Viber export is only merged when it is safe to. Otherwise the merge is refused, nothing is changed, and the export can be stored as a separate archive instead:
+  - **an export older than what the archive already has** would put older versions of messages, names and files over newer ones. Import exports oldest first;
+  - an export without a date (or an archive without one) can't be placed in order;
+  - if more than 1% of the messages both have carry times over 5 seconds apart, Viber's database was probably rebuilt and the same numbers now name other messages.
+- A file is replaced only when its contents differ (by SHA-256, not just its size).
+- A Viber export that doesn't say whose it is (no owner number) is always stored as an archive of its own.
+
+An import is all or nothing: if it fails, the library is as it was. The exports in the source folders are never changed, and nothing in them is reached through a symbolic link. Two imports asked for at once run one after the other.
+
+What you confirm is what runs. If the export or the library changes between the preview and your confirmation (another browser imported or removed something, the export's file was replaced, a media file was added, removed or rewritten), the import is refused and you are asked to look at the preview again. A media file is told by its name, size and time of writing; its bytes are not read for this.
+
+If the server stops in the middle of an import, the library is as it was before it, and the files that import had copied are cleared away the next time the server starts. That tidying only ever looks inside media folders the library made itself, which it marks with a `.chatlens-media` file holding the library's own ID. Any other folder under `media/` is left exactly as it is, whatever it is called.
+
+**Run one server per data folder.** Imports and removals are kept in order by the server process, and a starting server tidies the media folder on the assumption that no other server is using it. Two servers on the same `CHATLENS_DATA` could remove each other's files.
+
+**Remove** on an archive asks first, then deletes its messages and media from the library. The export it came from is not touched, and pictures chosen for contacts are kept.
 
 How it behaves:
 
@@ -307,7 +344,7 @@ ChatLens works on a source-neutral model, so more chat apps than Skype can be ad
 - The messages an adapter shows are HTML, and **`processForDisplay`** (in `src/sources/index.ts`) is where they are made safe: it sanitizes them with an allowlist (`src/utils/sanitizeHtml.ts`), so no adapter has to be trusted to do it. An adapter should still escape plain text it puts into the HTML.
 - Everything else (the conversation list, message list, search, deep links, tab sharing) uses the model and `ProcessedMessage`, and never looks inside a source's messages.
 - Where an export comes from is behind **`ArchiveStore`** ([`src/storage/types.ts`](src/storage/types.ts)), with two backends: `MemoryArchiveStore` holds an upload for as long as the page is open, and `ServerArchiveStore` reads the library a ChatLens server keeps. Which one is active is decided once at start-up (`connectArchiveStore`, by asking `api/health`); an archive's ID says which backend holds it (`getStoreForArchive`), so an upload works the same with a server present. A library archive is listed without its messages (`ChatConversation.pending`), and the message store reads a conversation when it is opened.
-- The **server** is in [`server/`](server/) and runs in Bun: `db.ts` (the SQLite schema), `library.ts` (storing and reading archives; media is copied into the data folder under names the server chooses, so nothing from an export shapes a path), `http.ts` (the read-only API and the built app) and `main.ts`. It keeps messages in their source's own format and never looks inside them.
+- The **server** is in [`server/`](server/) and runs in Bun: `db.ts` (the SQLite schema), `library.ts` (storing, reading and removing archives; media is copied into the data folder under names the server chooses, so nothing from an export shapes a path), `sources.ts` (finding exports in the source folders; a path from a request is only ever compared with what a scan finds), `importer.ts` (reading an export with the app's own loaders, the import log, and writing a Viber merge), `http.ts` (the API and the built app) and `main.ts`. It keeps messages in their source's own format. The one thing that looks inside them is the Viber merge, and its rules live with the Viber adapter in [`src/sources/viber/merge.ts`](src/sources/viber/merge.ts).
 
 - Beyond text, a displayed message (`ProcessedMessage`, [`src/types/messages.ts`](src/types/messages.ts)) can carry a **caption**, a **quote**, an **attachment** (a voice message or file from the export), a **link** preview, a **location**, a **contact card** and **edited**/**forwarded** marks. They are optional, so a source that has none of them (Skype) is unaffected. `processForDisplay` also sanitizes `caption` and keeps a `link` only if it is an `http(s)` address.
 

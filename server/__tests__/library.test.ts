@@ -58,12 +58,13 @@ function snapshot(dir: string): Record<string, string> {
   return seen;
 }
 
+// A read is answered at once; only a request that changes the library takes its time
 const get = (path: string, headers: Record<string, string> = {}) =>
-  createHandler({ library })(new Request(`http://chatlens.test${path}`, { headers }));
+  createHandler({ library })(new Request(`http://127.0.0.1${path}`, { headers })) as Response;
 
 describe("the database", () => {
-  it("is created in the data folder and opens again as it was left", () => {
-    const { id } = store(library, skypeExport(20), "Skype");
+  it("is created in the data folder and opens again as it was left", async () => {
+    const { id } = await store(library, skypeExport(20), "Skype");
     library.close();
 
     expect(existsSync(join(dataDir, "chatlens.db"))).toBe(true);
@@ -71,7 +72,7 @@ describe("the database", () => {
     expect(listArchives(library).map((a) => a.id)).toEqual([id]);
   });
 
-  it("refuses a database written by a newer ChatLens", () => {
+  it("refuses a database written by a newer ChatLens", async () => {
     library.db.exec("PRAGMA user_version = 999");
 
     expect(() => openDatabase(dataDir)).toThrow(/newer ChatLens/);
@@ -79,9 +80,9 @@ describe("the database", () => {
 });
 
 describe("storing and reading an archive", () => {
-  it("gives back what the export says, without the messages", () => {
+  it("gives back what the export says, without the messages", async () => {
     const data = skypeExport(50);
-    const stored = store(library, data, "Skype · synthetic");
+    const stored = await store(library, data, "Skype · synthetic");
 
     expect(stored).toEqual({
       id: stored.id,
@@ -108,9 +109,9 @@ describe("storing and reading an archive", () => {
     expect(read.mediaKeys).toEqual([]);
   });
 
-  it("keeps people, kinds, contacts and picture keys of a Viber export", () => {
+  it("keeps people, kinds, contacts and picture keys of a Viber export", async () => {
     const data = viberExport();
-    const { id } = store(library, data, "Viber");
+    const { id } = await store(library, data, "Viber");
     const read = readArchive(library, Number(id))!;
 
     expect(read.people).toEqual(JSON.parse(JSON.stringify(data.people)));
@@ -123,14 +124,14 @@ describe("storing and reading an archive", () => {
     }
   });
 
-  it("returns a conversation's messages unchanged, newest first, with its reactions", () => {
+  it("returns a conversation's messages unchanged, newest first, with its reactions", async () => {
     const data = skypeExport(50);
     const reactions = { [data.conversations[1].messages[0].id]: [{ emoji: "👍", count: 2 }] };
     const withReactions: ChatExport = {
       ...data,
       conversations: data.conversations.map((c, i) => (i === 1 ? { ...c, reactions } : c)),
     };
-    const { id } = store(library, withReactions, "Skype");
+    const { id } = await store(library, withReactions, "Skype");
 
     for (const conversation of withReactions.conversations) {
       const read = JSON.parse(readConversationJson(library, Number(id), conversation.id)!);
@@ -142,10 +143,10 @@ describe("storing and reading an archive", () => {
     expect(readConversationJson(library, 999, CONVERSATION_ID)).toBeNull();
   });
 
-  it("keeps archives apart, and finds the ones that have a conversation", () => {
-    const skype = store(library, skypeExport(20), "Skype");
-    const viber = store(library, viberExport(), "Viber");
-    const again = store(library, skypeExport(20), "Skype again");
+  it("keeps archives apart, and finds the ones that have a conversation", async () => {
+    const skype = await store(library, skypeExport(20), "Skype");
+    const viber = await store(library, viberExport(), "Viber");
+    const again = await store(library, skypeExport(20), "Skype again");
 
     expect(listArchives(library).map((a) => a.id).sort()).toEqual([skype.id, viber.id, again.id].sort());
     expect(listArchives(library, CONVERSATION_ID).map((a) => a.id).sort()).toEqual(
@@ -172,8 +173,8 @@ describe("two exports of the same account", () => {
     const messages = data.conversations.find((c) => c.id === CONVERSATION_ID)!.messages;
     const onlyInOlder = messages[20].id;
     const inBoth = messages[5].id;
-    const older = store(library, data, "Older");
-    const newer = store(library, without(data, onlyInOlder), "Newer");
+    const older = await store(library, data, "Older");
+    const newer = await store(library, without(data, onlyInOlder), "Newer");
 
     // Both have the conversation, the newer one first
     expect(listArchives(library, CONVERSATION_ID).map((a) => a.id)).toEqual([newer.id, older.id]);
@@ -191,11 +192,11 @@ describe("two exports of the same account", () => {
     expect(await ask(`message=${onlyInOlder}`)).toHaveLength(2);
   });
 
-  it("each keep their own copy of a conversation", () => {
+  it("each keep their own copy of a conversation", async () => {
     const data = skypeExport(60);
     const dropped = data.conversations.find((c) => c.id === CONVERSATION_ID)!.messages[20].id;
-    const older = store(library, data, "Older");
-    const newer = store(library, without(data, dropped), "Newer");
+    const older = await store(library, data, "Older");
+    const newer = await store(library, without(data, dropped), "Newer");
 
     const idsIn = (archiveId: string) =>
       (JSON.parse(readConversationJson(library, Number(archiveId), CONVERSATION_ID)!).messages as { id: string }[]).map(
@@ -208,8 +209,8 @@ describe("two exports of the same account", () => {
 });
 
 describe("media", () => {
-  it("never removes a media folder it didn't make, when storing fails", () => {
-    const first = store(library, skypeExport(5), "First");
+  it("never removes a media folder it didn't make, when storing fails", async () => {
+    const first = await store(library, skypeExport(5), "First");
     // A folder already sits where the next archive's media would go: left by an
     // interrupted run, or restored from a backup
     const [taken] = writeSourceFiles(join(dataDir, "media", String(Number(first.id) + 1)), {
@@ -217,32 +218,32 @@ describe("media", () => {
     });
     const media = writeSourceFiles(sourceDir, { "a.png": TINY_PNG });
 
-    expect(() => store(library, skypeExport(5), "Second", media)).toThrow();
+    await expect(store(library, skypeExport(5), "Second", media)).rejects.toThrow();
 
     expect(readFileSync(taken.file, "utf8")).toBe("not this archive's");
     expect(readdirSync(join(dataDir, "media", String(Number(first.id) + 1)))).toEqual(["sentinel.txt"]);
     expect(listArchives(library)).toEqual([first]);
   });
 
-  it("removes the media folder it did make, when storing fails after making it", () => {
-    const first = store(library, skypeExport(5), "First");
+  it("removes the media folder it did make, when storing fails after making it", async () => {
+    const first = await store(library, skypeExport(5), "First");
     const [good] = writeSourceFiles(sourceDir, { "a.png": TINY_PNG });
 
-    expect(() =>
+    await expect(
       store(library, skypeExport(5), "Second", [good, { key: "b.png", file: join(sourceDir, "missing.png") }]),
-    ).toThrow();
+    ).rejects.toThrow();
 
     expect(existsSync(join(dataDir, "media", String(Number(first.id) + 1)))).toBe(false);
   });
 
-  it("is copied into the library, and the source folder is left exactly as it was", () => {
+  it("is copied into the library, and the source folder is left exactly as it was", async () => {
     const media = writeSourceFiles(sourceDir, {
       ...skypeMediaFiles(),
       "media/Alice Example/photo one.jpg": TINY_PNG,
     });
     const before = snapshot(sourceDir);
 
-    const { id } = store(library, skypeExport(20), "Skype", media);
+    const { id } = await store(library, skypeExport(20), "Skype", media);
 
     expect(snapshot(sourceDir)).toEqual(before);
     const read = readArchive(library, Number(id))!;
@@ -255,15 +256,17 @@ describe("media", () => {
     }
   });
 
-  it("never lets a key from an export choose where a file goes", () => {
+  it("never lets a key from an export choose where a file goes", async () => {
     const [{ file }] = writeSourceFiles(sourceDir, { "evil.png": TINY_PNG });
     const keys = ["../../escape.png", "/etc/passwd", "media/../../up.png", "a\\..\\b.png", "x.php/../y"];
 
-    const { id } = store(library, skypeExport(5), "Skype", keys.map((key) => ({ key, file })));
+    const { id } = await store(library, skypeExport(5), "Skype", keys.map((key) => ({ key, file })));
 
     const archiveDir = join(dataDir, "media", id);
-    expect(readdirSync(archiveDir)).toHaveLength(keys.length);
-    for (const name of readdirSync(archiveDir)) expect(name).toMatch(/^[0-9a-z]{6}(\.[a-z0-9]{1,8})?$/);
+    // Beside the file that says the folder is the library's own
+    const stored = readdirSync(archiveDir).filter((name) => name !== ".chatlens-media");
+    expect(stored).toHaveLength(keys.length);
+    for (const name of stored) expect(name).toMatch(/^[0-9a-z]{6}(\.[a-z0-9]{1,8})?$/);
     // Nothing was written anywhere else
     expect(readdirSync(join(dataDir, "media"))).toEqual([id]);
     expect(readdirSync(dataDir).filter((n) => n !== "media" && !n.startsWith("chatlens.db"))).toEqual([]);
@@ -272,22 +275,22 @@ describe("media", () => {
     expect(findMedia(library, Number(id), "../../chatlens.db")).toBeNull();
   });
 
-  it("stays in the media folder even if the database is tampered with", () => {
+  it("stays in the media folder even if the database is tampered with", async () => {
     const [{ file }] = writeSourceFiles(sourceDir, { "a.png": TINY_PNG });
-    const { id } = store(library, skypeExport(5), "Skype", [{ key: "a.png", file }]);
+    const { id } = await store(library, skypeExport(5), "Skype", [{ key: "a.png", file }]);
     library.db.query("UPDATE media SET path = '../chatlens.db'").run();
 
     expect(findMedia(library, Number(id), "a.png")).toBeNull();
   });
 
-  it("leaves the database and the media folder as they were when storing fails", () => {
-    const kept = store(library, skypeExport(20), "Kept");
+  it("leaves the database and the media folder as they were when storing fails", async () => {
+    const kept = await store(library, skypeExport(20), "Kept");
     const [good] = writeSourceFiles(sourceDir, { "a.png": TINY_PNG });
     const beforeMedia = readdirSync(join(dataDir, "media"));
 
-    expect(() =>
+    await expect(
       store(library, skypeExport(20), "Broken", [good, { key: "b.png", file: join(sourceDir, "missing.png") }]),
-    ).toThrow();
+    ).rejects.toThrow();
 
     expect(listArchives(library)).toEqual([kept]);
     expect(readdirSync(join(dataDir, "media"))).toEqual(beforeMedia);
@@ -299,7 +302,7 @@ describe("media", () => {
     }
   });
 
-  it("rolls back when the export itself is wrong (the same message twice)", () => {
+  it("rolls back when the export itself is wrong (the same message twice)", async () => {
     const data = skypeExport(5);
     const [first] = data.conversations[1].messages;
     const broken: ChatExport = {
@@ -307,7 +310,7 @@ describe("media", () => {
       conversations: [{ ...data.conversations[1], messages: [first, first] }],
     };
 
-    expect(() => storeArchive(library, { data: broken, label: "Broken", preview: () => "" })).toThrow();
+    await expect(storeArchive(library, { data: broken, label: "Broken", preview: () => "" })).rejects.toThrow();
     expect(listArchives(library)).toEqual([]);
   });
 });
@@ -322,8 +325,8 @@ describe("the read API", () => {
 
   it("lists archives, opens one and reads a conversation", async () => {
     const data = skypeExport(40);
-    const stored = store(library, data, "Skype");
-    store(library, viberExport(), "Viber");
+    const stored = await store(library, data, "Skype");
+    await store(library, viberExport(), "Viber");
 
     const listed = await get("/api/archives").json();
     expect(listed).toHaveLength(2);
@@ -344,7 +347,7 @@ describe("the read API", () => {
   });
 
   it("answers 404 for what isn't there, and never for a path it made up from the request", async () => {
-    const { id } = store(library, skypeExport(5), "Skype");
+    const { id } = await store(library, skypeExport(5), "Skype");
     const missing = [
       "/api/nothing",
       "/api/archives/999",
@@ -360,11 +363,16 @@ describe("the read API", () => {
     for (const path of missing) expect(get(path).status).toBe(404);
   });
 
-  it("only reads: any other method is refused", () => {
+  it("changes nothing for a request that isn't the app's own", async () => {
+    const { id } = await store(library, skypeExport(5), "Skype");
     const handler = createHandler({ library });
     for (const method of ["POST", "PUT", "DELETE", "PATCH"]) {
-      expect(handler(new Request("http://chatlens.test/api/archives", { method })).status).toBe(405);
+      const response = await handler(new Request(`http://127.0.0.1/api/archives/${id}`, { method }));
+      expect(response.status).toBe(403);
     }
+    // Outside the API nothing but reading is known
+    expect((await handler(new Request("http://127.0.0.1/", { method: "POST" }))).status).toBe(405);
+    expect(listArchives(library).map((a) => a.id)).toEqual([id]);
   });
 
   it("serves a media file by key, whole or in part, as a type that can't run", async () => {
@@ -373,7 +381,7 @@ describe("the read API", () => {
       "media/Alice Example/page.html": "<script>alert(1)</script>",
       "media/Alice Example/drawing.svg": "<svg xmlns='http://www.w3.org/2000/svg'/>",
     });
-    const { id } = store(library, skypeExport(5), "Skype", media);
+    const { id } = await store(library, skypeExport(5), "Skype", media);
     const url = (key: string) => `/api/archives/${id}/media?key=${encodeURIComponent(key)}`;
     const picture = `${SKYPE_MEDIA_ID}.1.png`;
 
@@ -409,10 +417,10 @@ describe("the read API", () => {
     expect((await metadata.json()).filename).toBe("synthetic.png");
   });
 
-  it("gives one archive's media only under that archive", () => {
+  it("gives one archive's media only under that archive", async () => {
     const media = writeSourceFiles(sourceDir, skypeMediaFiles());
-    const first = store(library, skypeExport(5), "First", media);
-    const second = store(library, skypeExport(5), "Second");
+    const first = await store(library, skypeExport(5), "First", media);
+    const second = await store(library, skypeExport(5), "Second");
     const key = encodeURIComponent(`${SKYPE_MEDIA_ID}.1.png`);
 
     expect(get(`/api/archives/${first.id}/media?key=${key}`).status).toBe(200);
@@ -426,7 +434,7 @@ describe("serving the built app", () => {
     writeSourceFiles(staticDir, { "index.html": "<!doctype html>app", "assets/app.js": "console.log(1)" });
     writeSourceFiles(sourceDir, { "secret.txt": "secret" });
     const handler = createHandler({ library, staticDir });
-    const fetchPath = (path: string) => handler(new Request(`http://chatlens.test${path}`));
+    const fetchPath = (path: string) => handler(new Request(`http://127.0.0.1${path}`)) as Response;
 
     try {
       expect(await fetchPath("/assets/app.js").text()).toBe("console.log(1)");
@@ -444,7 +452,7 @@ describe("serving the built app", () => {
 
   it("serves over a real socket, ranges included", async () => {
     const media = writeSourceFiles(sourceDir, skypeMediaFiles());
-    const { id } = store(library, skypeExport(5), "Skype", media);
+    const { id } = await store(library, skypeExport(5), "Skype", media);
     const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: createHandler({ library }) });
     const base = `http://127.0.0.1:${server.port}`;
 

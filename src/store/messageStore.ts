@@ -45,6 +45,11 @@ interface MessageStore {
   archiveId: string | null;
   /** An archive is being read from the archive store (see openArchive). */
   archiveOpening: boolean;
+  /**
+   * Goes up each time an archive is put on screen, the same one read again included (after
+   * an import changed it): what was worked out from the earlier reading is then stale.
+   */
+  archiveRevision: number;
   /** The archive last asked for: the one being opened, or the one that couldn't be. */
   archiveAsked: string | null;
   /**
@@ -201,7 +206,7 @@ export function messageCountOf(conversation: ChatConversation): number {
 function shown(
   data: ChatExport,
   archiveId: string,
-  { requestedDeepLink, navigationRequestCount, navigationError }: MessageStore,
+  { requestedDeepLink, navigationRequestCount, navigationError, archiveRevision }: MessageStore,
 ): Partial<MessageStore> {
   const filteredConversations = data.conversations.filter((conv) => messageCountOf(conv) > 0);
 
@@ -234,6 +239,7 @@ function shown(
   return {
     exportData: data,
     archiveId,
+    archiveRevision: archiveRevision + 1,
     archiveOpening: false,
     archiveError: null,
     conversationError: null,
@@ -249,6 +255,7 @@ export const useMessageStore = create<MessageStore>((set, get) => ({
   selectedConversationId: null,
   exportData: null,
   archiveId: null,
+  archiveRevision: 0,
   archiveOpening: false,
   archiveAsked: null,
   archiveError: null,
@@ -301,8 +308,12 @@ export const useMessageStore = create<MessageStore>((set, get) => ({
   },
 
   loadConversation: async (conversationId) => {
-    const { archiveId, conversations } = get();
-    const key = `${archiveId}\n${conversationId}`;
+    const { archiveId, archiveRevision, conversations } = get();
+    // One reading of an archive, not just the archive: after an import the same archive
+    // is read again, and what was asked of the earlier reading is no longer wanted
+    const key = `${archiveId}\n${archiveRevision}\n${conversationId}`;
+    const current = (state: MessageStore) =>
+      state.archiveId === archiveId && state.archiveRevision === archiveRevision;
     if (!archiveId || reading.has(key)) return;
     if (!conversations.find((c) => c.id === conversationId)?.pending) return;
 
@@ -314,13 +325,13 @@ export const useMessageStore = create<MessageStore>((set, get) => ({
         conversationId,
       );
       set((state) => {
-        // The archive was closed or replaced while this was being read
-        if (state.archiveId !== archiveId || !state.exportData) return {};
-        const current = state.conversations.find((c) => c.id === conversationId);
-        if (!current?.pending) return {};
+        // The archive was closed, replaced or read again while this was being read
+        if (!current(state) || !state.exportData) return {};
+        const unread = state.conversations.find((c) => c.id === conversationId);
+        if (!unread?.pending) return {};
 
         // eslint-disable-next-line @typescript-eslint/no-unused-vars -- read now, so no longer pending
-        const { pending, ...rest } = current;
+        const { pending, ...rest } = unread;
         const read: ChatConversation = {
           ...rest,
           messages: contents.messages,
@@ -361,7 +372,8 @@ export const useMessageStore = create<MessageStore>((set, get) => ({
       });
     } catch (error) {
       console.error("[messageStore] Couldn't read the conversation:", error);
-      if (get().archiveId === archiveId) {
+      // A failure of an earlier reading says nothing about this one
+      if (current(get())) {
         set({
           conversationError: {
             conversationId,

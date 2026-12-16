@@ -75,6 +75,48 @@ const MIGRATIONS: string[] = [
     PRIMARY KEY (archive_id, key)
   ) WITHOUT ROWID;
   `,
+  `
+  -- 'importing' while an archive's media is being copied in and its rows aren't written
+  -- yet: such an archive is not listed, and one left behind by a crash is cleared away
+  -- the next time the library is opened
+  ALTER TABLE archives ADD COLUMN state TEXT NOT NULL DEFAULT 'ready';
+
+  -- The import that first found a message gone from its export. The message is kept.
+  ALTER TABLE messages ADD COLUMN missing_since_import INTEGER;
+
+  -- One row for each export read into an archive
+  CREATE TABLE imports (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    archive_id   INTEGER NOT NULL REFERENCES archives(id) ON DELETE CASCADE,
+    -- Where the export was, relative to its source folder
+    source_path  TEXT NOT NULL,
+    -- The export's own date, which tells two exports of one account apart
+    export_stamp TEXT NOT NULL,
+    imported_at  TEXT NOT NULL,
+    added        INTEGER NOT NULL,
+    updated      INTEGER NOT NULL,
+    unchanged    INTEGER NOT NULL,
+    -- Messages the archive has that this export no longer does
+    kept_missing INTEGER NOT NULL,
+    -- Messages left as the archive had them, because the export's time for the same ID
+    -- differs: it may not be the same message
+    conflicting  INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE INDEX imports_by_archive ON imports (archive_id);
+
+  -- What a stored file holds, to tell a changed file from the same one under its name.
+  -- NULL for a file stored before this was kept: it is worked out when first needed.
+  ALTER TABLE media ADD COLUMN sha256 TEXT;
+
+  -- What the library knows about itself: its own ID, which marks the folders it makes
+  CREATE TABLE settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  ) WITHOUT ROWID;
+
+  -- Finding the archives that have a message (a link's target)
+  CREATE INDEX messages_by_id ON messages (conversation_id, id);
+  `,
 ];
 
 /** Opens (and, the first time, creates) the database in a data folder. */

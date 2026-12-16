@@ -73,6 +73,126 @@ export interface AvatarBackend {
   remove(key: string): Promise<void>;
 }
 
+/** An export found in one of the server's source folders. */
+export interface DetectedExport {
+  /** Its folder, from the source folder ("" when the source folder is itself the export). */
+  path: string;
+  name: string;
+  /** When the export's file was last written. */
+  modifiedAt: string;
+  sizeBytes: number;
+}
+
+/** One of the server's source folders, and what it holds. */
+export interface SourceFolder {
+  source: SourceId | "gmail";
+  /** Whether the server was given a folder for this kind. */
+  configured: boolean;
+  /** Whether that folder is there to be read. */
+  available: boolean;
+  /** False for a kind ChatLens can't import yet: its folder is not read. */
+  supported: boolean;
+  exports: DetectedExport[];
+}
+
+/** What reading an export did, or would do, to an archive's messages. */
+export interface ImportCounts {
+  added: number;
+  /** In both, and different in the newer export (an edit, a reaction, a better file). */
+  updated: number;
+  unchanged: number;
+  /** In the archive but no longer in the export: kept. */
+  keptMissing: number;
+  /**
+   * In both by ID, but with times too far apart to be taken for the same message: left as
+   * the archive has them, and the export's version is not stored.
+   */
+  conflicting: number;
+}
+
+/** What importing an export would do, shown for the user to confirm before anything is written. */
+export interface ImportPreview {
+  source: SourceId;
+  path: string;
+  label: string;
+  exportedAt: string;
+  conversations: number;
+  messages: number;
+  mediaFiles: number;
+  /**
+   * - "new": stored as a new archive;
+   * - "merge": added to the archive of the same account (`counts` says how);
+   * - "already-imported": this very export is in the library, and nothing would change;
+   * - "refused": the same account, but adding this export to its archive would damage it
+   *   (`refusal` says why). It can be stored as a separate archive.
+   */
+  action: "new" | "merge" | "already-imported" | "refused";
+  /** The archive it would go into, or is already in. */
+  archiveId?: string;
+  counts?: ImportCounts;
+  refusal?: ImportRefusal;
+  /**
+   * Stands for exactly what this preview describes: this export as it is now, this action,
+   * and the target archive as it is now. An import is asked for with it, and is refused if
+   * any of that has changed since, so what runs is what was confirmed.
+   */
+  token: string;
+}
+
+/** Why an export can't be added to the archive of its account. */
+export type ImportRefusal =
+  /** The same message numbers name other messages: Viber's database was rebuilt. */
+  | { reason: "renumbered"; overlapping: number; mismatched: number }
+  /** The export is older than what the archive already has: it would undo newer edits. */
+  | { reason: "older"; exportedAt: string; archiveExportedAt: string }
+  /** The export, or the archive, doesn't say when it was made, so their order is unknown. */
+  | { reason: "undated" };
+
+export interface ImportResult {
+  action: "new" | "merge" | "already-imported";
+  archive: ArchiveSummary;
+  counts?: ImportCounts;
+}
+
+/** One export read into an archive, from the import log. */
+export interface ImportLogEntry extends ImportCounts {
+  id: number;
+  sourcePath: string;
+  exportStamp: string;
+  importedAt: string;
+}
+
+/** An archive as the Library screen lists it. */
+export interface ArchiveDetails extends ArchiveSummary {
+  conversations: number;
+  messages: number;
+  mediaFiles: number;
+  /** Newest first. */
+  imports: ImportLogEntry[];
+}
+
+export interface LibraryOverview {
+  archives: ArchiveDetails[];
+  sources: SourceFolder[];
+}
+
+/**
+ * Managing a library that is kept somewhere: what is in it, what could be imported, and
+ * importing and removing. Only a backend that keeps archives has one.
+ */
+export interface LibraryManager {
+  /** The archives and the source folders as they are now (asking again is a rescan). */
+  overview(): Promise<LibraryOverview>;
+  previewImport(source: SourceId, path: string): Promise<ImportPreview>;
+  /**
+   * Does what a preview described. `separate` stores an export on its own that the preview
+   * refused to merge. Rejects, changing nothing, if things are no longer as previewed.
+   */
+  runImport(preview: ImportPreview, options?: { separate?: boolean }): Promise<ImportResult>;
+  /** Removes an archive and its media. The export it came from is not touched. */
+  removeArchive(archiveId: string): Promise<void>;
+}
+
 /** Which archives to list. `messageId` only counts together with `conversationId`. */
 export interface ArchiveFilter {
   conversationId?: string;
@@ -101,6 +221,9 @@ export interface ArchiveStore {
    * can be opened again unless it was an upload.
    */
   release(archiveId: string): void;
+
+  /** Importing into and removing from the library, where there is one to manage. */
+  library?: LibraryManager;
 
   avatars: AvatarBackend;
 }

@@ -319,6 +319,61 @@ describe("an archive that can't be opened while another is on screen", () => {
   });
 });
 
+describe("an archive read again after an import changed it", () => {
+  const ARCHIVE = "1";
+  const BEFORE = 50;
+  const AFTER = 200;
+
+  /** One archive, with a conversation being read (slowly) as the archive was before the import. */
+  async function readingAsItWas() {
+    const archives: FakeArchive[] = [{ data: skype(BEFORE), label: "Skype" }];
+    serve(archives);
+    await library().start();
+    await waitFor(read(store().selectedConversationId!), "the conversation the archive opens on");
+    if (store().selectedConversationId === CONVERSATION_ID) throw new Error("expected another conversation to open first");
+
+    fake.delayMs = 80;
+    store().selectConversation(CONVERSATION_ID);
+    fake.delayMs = 0;
+    // The import: the archive now has more messages
+    archives[0] = { data: skype(AFTER), label: "Skype" };
+    return archives;
+  }
+  const askedFor = () => fake.requests.filter((r) => r.includes(encodeURIComponent(CONVERSATION_ID)) && r.includes("/conversation"));
+
+  it("takes the conversation as the import left it, not an answer asked for before", async () => {
+    await readingAsItWas();
+    const revision = store().archiveRevision;
+
+    await library().refresh(ARCHIVE);
+
+    expect(store().archiveRevision).toBeGreaterThan(revision);
+    expect(store().selectedConversationId).toBe(CONVERSATION_ID);
+    await waitFor(read(CONVERSATION_ID), "the conversation, read again");
+    expect(conversationOf(CONVERSATION_ID).messages).toHaveLength(AFTER);
+    // Asked for anew, though the earlier request for the very same conversation was still out
+    expect(askedFor()).toHaveLength(2);
+
+    // The earlier answer arrives now, with the conversation as it was: it is not taken
+    await sleep(140);
+    expect(conversationOf(CONVERSATION_ID).messages).toHaveLength(AFTER);
+    expect(store().exportData!.conversations.find((c) => c.id === CONVERSATION_ID)!.messages).toHaveLength(AFTER);
+  });
+
+  it("isn't told of a failure that belongs to the earlier reading", async () => {
+    await readingAsItWas();
+
+    await library().refresh(ARCHIVE);
+    await waitFor(read(CONVERSATION_ID), "the conversation, read again");
+    // The request made before the import fails when it finally comes back
+    fake.failing = { pattern: /\/conversation$/, status: 500 };
+    await sleep(140);
+
+    expect(store().conversationError).toBeNull();
+    expect(conversationOf(CONVERSATION_ID).messages).toHaveLength(AFTER);
+  });
+});
+
 describe("two archives with the same conversation", () => {
   const LONG = "1";
   const SHORT = "2";

@@ -1,4 +1,4 @@
-import { Alert, Button, Group, Loader, NativeSelect, Stack, Text } from "@mantine/core";
+import { ActionIcon, Alert, Button, Group, Loader, NativeSelect, Stack, Text, Tooltip } from "@mantine/core";
 import { IconAlertCircle, IconBooks } from "@tabler/icons-react";
 import { archiveLabel, useLibraryBusy, useLibraryStore } from "../../store/libraryStore";
 import { useMessageStore } from "../../store/messageStore";
@@ -60,10 +60,16 @@ export function LibraryNotice() {
   if (archives.length === 0) {
     return (
       <Alert icon={<IconBooks size={16} />} color="blue" title="The library is empty" data-library-empty>
-        <Text size="sm">
-          This server has no archives yet. An export opened here is shown as usual, but it is
-          not added to the library.
-        </Text>
+        <Stack gap="xs" align="flex-start">
+          <Text size="sm">
+            This server has no archives yet. Open the library to import an export from the
+            server's folders. An export opened here instead is shown as usual, but it is not
+            added to the library.
+          </Text>
+          <Button size="xs" variant="light" onClick={() => useLibraryStore.getState().openScreen()}>
+            Open the library
+          </Button>
+        </Stack>
       </Alert>
     );
   }
@@ -112,6 +118,20 @@ export function ArchiveSwitchNotice() {
         </Button>
       </Stack>
     </Alert>
+  );
+}
+
+/** Opens the Library screen (importing and removing archives). Only there with a server. */
+export function LibraryButton() {
+  const available = useLibraryStore((state) => state.available);
+  const openScreen = useLibraryStore((state) => state.openScreen);
+  if (!available) return null;
+  return (
+    <Tooltip label="Library">
+      <ActionIcon variant="subtle" size="lg" aria-label="Library" data-library-button onClick={openScreen}>
+        <IconBooks size={18} />
+      </ActionIcon>
+    </Tooltip>
   );
 }
 

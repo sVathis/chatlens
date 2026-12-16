@@ -5,7 +5,7 @@ import { ColorSchemeToggle } from "../ColorSchemeToggle/ColorSchemeToggle";
 import { ConversationList } from "../Conversation/ConversationList";
 import { useConversations } from "../../store/messageStore";
 import { useLook } from "../../look";
-import { ArchivePicker } from "./LibraryStart";
+import { ArchivePicker, LibraryButton } from "./LibraryStart";
 
 interface SidebarProps {
 	navbarCollapsed: boolean;
@@ -31,6 +31,7 @@ export function Sidebar({ navbarCollapsed, toggleNavbar }: SidebarProps) {
 					Conversations
 				</Text>
 				<Group gap="xs">
+					<LibraryButton />
 					<Anchor
 						href="https://github.com/thongtech/skypelens"
 						target="_blank"

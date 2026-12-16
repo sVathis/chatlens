@@ -6,6 +6,10 @@ import {
   type ArchiveStore,
   type ArchiveSummary,
   type ConversationContents,
+  type ImportPreview,
+  type ImportResult,
+  type LibraryManager,
+  type LibraryOverview,
   type OpenedArchive,
 } from "./types";
 
@@ -46,6 +50,48 @@ export class ServerArchiveStore implements ArchiveStore {
     }
     return (await response.json()) as T;
   }
+
+  /**
+   * Asks the server to change the library. The header says the request is the app's own:
+   * the server takes no change without it (see isOwnRequest in server/http.ts). A refusal
+   * comes back in the server's own words, which are written for the user.
+   */
+  private async change<T>(method: "POST" | "DELETE", path: string, body?: unknown): Promise<T> {
+    const response = await this.fetchFn(this.apiBase + path, {
+      method,
+      headers: {
+        Accept: "application/json",
+        "X-ChatLens": "1",
+        ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    if (!response.ok) {
+      const said = (await response.json().catch(() => null)) as { error?: unknown } | null;
+      throw new Error(
+        typeof said?.error === "string" ? said.error : `The library server answered ${response.status}.`,
+      );
+    }
+    return (await response.json()) as T;
+  }
+
+  readonly library: LibraryManager = {
+    overview: () => this.read<LibraryOverview>("library"),
+    previewImport: (source, path) => this.change<ImportPreview>("POST", "imports/preview", { source, path }),
+    // The token ties the import to the preview: the server refuses if anything it
+    // described has changed since
+    runImport: (preview, options) =>
+      this.change<ImportResult>("POST", "imports", {
+        source: preview.source,
+        path: preview.path,
+        token: preview.token,
+        separate: options?.separate === true,
+      }),
+    removeArchive: async (archiveId) => {
+      await this.change("DELETE", `archives/${archivePath(archiveId)}`);
+      this.release(archiveId);
+    },
+  };
 
   listArchives(filter?: ArchiveFilter): Promise<ArchiveSummary[]> {
     let query = "";

@@ -6,9 +6,18 @@ export type {
   ArchiveStore,
   ArchiveSummary,
   AvatarBackend,
+  ArchiveDetails,
   ConversationContents,
   ConversationSummary,
+  DetectedExport,
+  ImportCounts,
+  ImportLogEntry,
+  ImportPreview,
+  ImportResult,
+  LibraryManager,
+  LibraryOverview,
   OpenedArchive,
+  SourceFolder,
 } from "./types";
 export { MEMORY_ARCHIVE_PREFIX } from "./types";
 export { MemoryArchiveStore } from "./memoryStore";
