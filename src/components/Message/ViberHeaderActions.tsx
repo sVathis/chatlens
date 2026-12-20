@@ -9,7 +9,7 @@ import {
   IconSearch,
   IconVideo,
 } from "@tabler/icons-react";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import {
   VIBER_HEADER_ICON,
   VIBER_HEADER_ICON_SIZE,
@@ -91,6 +91,9 @@ export function ViberHeaderActions({
   onLoadAll,
   isLoadingAll,
 }: ViberHeaderActionsProps) {
+  // Only a click, tap or key takes the focus into the menu: one opened by the mouse passing
+  // over it would take it from wherever it was, such as the search being typed in
+  const [trapFocus, setTrapFocus] = useState(false);
   return (
     <div className="viber-header-actions" data-viber-header-actions style={{ color: VIBER_HEADER_ICON }}>
       {onSearchToggle && (
@@ -121,7 +124,14 @@ export function ViberHeaderActions({
       </Dummy>
       {/* Opens under the mouse as asked, and by click, tap, Enter or Space where there
           is no mouse; a short delay lets the pointer cross from the icon to the menu */}
-      <Menu trigger="click-hover" position="bottom-end" closeDelay={200} withArrow={false}>
+      <Menu
+        trigger="click-hover"
+        position="bottom-end"
+        closeDelay={200}
+        withArrow={false}
+        trapFocus={trapFocus}
+        onClose={() => setTrapFocus(false)}
+      >
         <Menu.Target>
           <ActionIcon
             className="viber-header-button"
@@ -129,6 +139,7 @@ export function ViberHeaderActions({
             color="gray"
             size={38}
             aria-label="Chat info"
+            onClick={() => setTrapFocus(true)}
             data-viber-header-icon="Chat info"
             style={{ color: VIBER_HEADER_INFO }}
           >
