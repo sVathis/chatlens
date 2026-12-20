@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { crc32, deflateSync } from "node:zlib";
 import { CHATLENS_E2E_BASE_URL } from "../playwright.config";
 import type { ViberExport, ViberMessage } from "../src/sources/viber/types";
@@ -386,3 +386,185 @@ test("a call is shown as Viber shows it when the export says what it was, and ne
     await page.screenshot({ path: testInfo.outputPath(`viber-calls-${width}.png`) });
   }
 });
+
+// A chat too long to show at once (so there is something to "load all"), with a name
+// too long for any header
+const LONG_NAME = "Alexandria Synthetic-Example of the Very Long Family Name";
+const longChat: ViberExport = {
+  ...data,
+  contacts: { ...data.contacts, "2": { name: LONG_NAME, number: "+10000000002" } },
+  chats: [
+    {
+      id: 10,
+      title: `${LONG_NAME} (+10000000002)`,
+      type: "direct",
+      memberIds: [2],
+      messages: Array.from({ length: 600 }, (_, n) =>
+        text(n % 3 === 0 ? "me" : "alice", at(9, 0) + n * 60_000, `Synthetic message number ${n}`, { id: 5000 + n }),
+      ),
+    },
+  ],
+};
+
+/** The header's icons as they are on screen: which, where, how big and what colour. */
+const headerIcons = (page: Page) =>
+  page.locator("[data-message-header]").evaluate((header) => {
+    const box = header.getBoundingClientRect();
+    const title = header.querySelector("[data-header-title]")!.getBoundingClientRect();
+    const icons = [...header.querySelectorAll<HTMLElement>("[data-viber-header-icon]")]
+      .filter((icon) => icon.getBoundingClientRect().width > 0)
+      .map((icon) => {
+        const rect = icon.getBoundingClientRect();
+        const svg = icon.querySelector("svg")!;
+        return {
+          name: icon.dataset.viberHeaderIcon,
+          centre: Math.round(rect.left + rect.width / 2),
+          middle: Math.round(rect.top + rect.height / 2),
+          left: rect.left,
+          right: rect.right,
+          size: Math.round(svg.getBoundingClientRect().width),
+          colour: getComputedStyle(svg).color,
+          line: getComputedStyle(svg).strokeWidth,
+        };
+      });
+    return { icons, left: box.left, right: box.right, height: Math.round(box.height), titleRight: title.right };
+  });
+
+test("the chat header has Viber's five icons: search, three for show, and ChatLens' functions under (i)", async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1400, height: 820 });
+  await page.goto(CHATLENS_E2E_BASE_URL);
+  await uploadInput(page).setInputFiles({ ...upload, buffer: Buffer.from(JSON.stringify(longChat)) });
+  await expect(page.locator("[data-viber-row]").first()).toBeVisible();
+  const header = page.locator("[data-message-header]");
+  const icon = (name: string) => header.locator(`[data-viber-header-icon="${name}"]`);
+
+  // Viber's order, size, line and colours: dark grey, and Viber's purple for the (i)
+  const wide = await headerIcons(page);
+  expect(wide.icons.map((each) => each.name)).toEqual([
+    "Search",
+    "Add participant",
+    "Voice call",
+    "Video call",
+    "Chat info",
+  ]);
+  for (const each of wide.icons) {
+    expect(each.size).toBe(26);
+    expect(parseFloat(each.line)).toBe(1.5);
+    expect(each.middle).toBe(wide.icons[0].middle);
+    expect(each.colour).toBe(each.name === "Chat info" ? "rgb(115, 96, 242)" : "rgb(74, 74, 79)");
+  }
+  // Evenly spaced, at the right of the header, clear of the name
+  const steps = wide.icons.slice(1).map((each, i) => each.centre - wide.icons[i].centre);
+  expect(new Set(steps).size).toBe(1);
+  expect(steps[0]).toBe(46);
+  expect(wide.icons[4].right).toBeLessThanOrEqual(wide.right);
+  expect(wide.right - wide.icons[4].right).toBeLessThan(30);
+  expect(wide.titleRight).toBeLessThanOrEqual(wide.icons[0].left);
+  await header.screenshot({ path: testInfo.outputPath("viber-header-icons.png") });
+
+  // The three for show: nothing happens, nothing is asked of the network, and they say so
+  const requests: string[] = [];
+  page.on("request", (request) => requests.push(request.url()));
+  const url = page.url();
+  for (const name of ["Add participant", "Voice call", "Video call"]) {
+    await expect(icon(name)).toHaveAttribute("aria-disabled", "true");
+    await expect(icon(name)).toHaveAttribute("title", `${name}: not available in ChatLens`);
+    // Forced: Playwright won't otherwise click what says it is disabled, and a person can
+    await icon(name).hover({ force: true });
+    await icon(name).click({ force: true });
+  }
+  expect(requests).toEqual([]);
+  expect(page.url()).toBe(url);
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  // (The closed search bar is collapsed, not removed: its button says whether it is open)
+  const search = page.getByRole("button", { name: "Search messages" });
+  await expect(search).toHaveAttribute("aria-pressed", "false");
+
+  // The magnifying glass is ChatLens' search: it opens it, ready to type in, and closes it
+  await search.click();
+  await expect(search).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByPlaceholder("Search messages...")).toBeFocused();
+  await search.click();
+  await expect(search).toHaveAttribute("aria-pressed", "false");
+
+  // The (i) opens its menu under the mouse; "Load all messages" loads the chat's start
+  await expect(page.locator('[data-message-id="5000"]')).toHaveCount(0);
+  await icon("Chat info").hover();
+  const menu = page.getByRole("menu");
+  // (Faded in, so the screenshot shows it as it is read)
+  await expect(menu).toHaveCSS("opacity", "1");
+  await page.screenshot({ path: testInfo.outputPath("viber-header-menu.png") });
+  await expect(menu.getByRole("menuitem")).toHaveText(["Load all messages", "View from other person's perspective"]);
+  await menu.getByRole("menuitem", { name: "Load all messages" }).click();
+  await expect(menu).toHaveCount(0);
+  // Nothing more to load, so the menu no longer offers it
+  await icon("Chat info").hover();
+  await expect(menu.getByRole("menuitem")).toHaveText(["View from other person's perspective"]);
+
+  // And the role swap: the header becomes the owner's, and the menu says it is on
+  await menu.getByRole("menuitem", { name: "View from other person's perspective" }).click();
+  await expect(header.locator("[data-header-title]")).toHaveText("Me Synthetic");
+  await page.mouse.move(10, 400);
+  await icon("Chat info").hover();
+  const back = menu.getByRole("menuitem", { name: "Switch back to your perspective" });
+  await expect(back).toHaveAttribute("data-checked", "true");
+  await back.click();
+  await expect(header.locator("[data-header-title]")).toHaveText(LONG_NAME);
+});
+
+for (const width of [320, 375, 768]) {
+  test(`the header's icons and (i) menu fit a ${width}px window, by tap and by keyboard`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width, height: 700 });
+    await page.goto(CHATLENS_E2E_BASE_URL);
+    await uploadInput(page).setInputFiles({ ...upload, buffer: Buffer.from(JSON.stringify(longChat)) });
+    await expect(page.locator("[data-viber-row]").first()).toBeVisible();
+    const header = page.locator("[data-message-header]");
+
+    // Search and (i) are always there; the three for show only where there is room
+    const narrow = await headerIcons(page);
+    const names = narrow.icons.map((each) => each.name);
+    expect(names[0]).toBe("Search");
+    expect(names.at(-1)).toBe("Chat info");
+    expect([2, 5]).toContain(names.length);
+    // The long name is cut before the icons, which stay inside the header, on one line
+    expect(narrow.titleRight).toBeLessThanOrEqual(narrow.icons[0].left);
+    expect(narrow.icons.at(-1)!.right).toBeLessThanOrEqual(narrow.right);
+    expect(narrow.icons.every((each) => each.middle === narrow.icons[0].middle)).toBe(true);
+    expect(narrow.height).toBeLessThan(90);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+
+    // By keyboard: Enter on the (i) opens the menu, the arrows and Enter choose from it
+    const info = header.getByRole("button", { name: "Chat info" });
+    const menu = page.getByRole("menu");
+    await info.focus();
+    await page.keyboard.press("Enter");
+    await expect(menu).toBeVisible();
+    // The whole menu is inside the window
+    const inside = await menu.evaluate((element) => {
+      const rect = element.getBoundingClientRect();
+      return rect.left >= 0 && rect.right <= window.innerWidth && rect.width > 0;
+    });
+    expect(inside).toBe(true);
+    await expect(menu).toHaveCSS("opacity", "1");
+    await page.screenshot({ path: testInfo.outputPath(`viber-header-menu-${width}.png`) });
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
+    await info.focus();
+    await page.keyboard.press("Enter");
+    await expect(menu).toBeVisible();
+    // The menu takes the focus once it is open; the arrows then walk its items
+    await expect(menu.locator(":focus")).toHaveCount(1);
+    await page.keyboard.press("ArrowDown");
+    await expect(menu.getByRole("menuitem").first()).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(menu.getByRole("menuitem").last()).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(header.locator("[data-header-title]")).toHaveText("Me Synthetic");
+
+    // By touch, where nothing hovers: a tap opens it, and a tap on an item uses it
+    await info.dispatchEvent("click");
+    await expect(menu).toBeVisible();
+    await menu.getByRole("menuitem", { name: "Switch back to your perspective" }).dispatchEvent("click");
+    await expect(header.locator("[data-header-title]")).toHaveText(LONG_NAME);
+  });
+}
