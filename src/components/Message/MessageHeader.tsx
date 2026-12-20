@@ -4,6 +4,7 @@ import { useMemo } from "react";
 import { useLook } from "../../look";
 import { VIBER_FONT, VIBER_META_COLOR } from "../../look/viber";
 import { ContactAvatar } from "./ContactAvatar";
+import { ViberHeaderActions } from "./ViberHeaderActions";
 
 interface MessageHeaderProps {
   title: string;
@@ -59,6 +60,7 @@ export function MessageHeader({
       py={viber ? 14 : "md"}
       withBorder
       data-message-header
+      className={viber ? "viber-header" : undefined}
       style={{
         flexShrink: 0,
         ...(viber ? { fontFamily: VIBER_FONT, borderColor: "light-dark(#e4e9f2, #2e2e34)" } : {}),
@@ -71,7 +73,7 @@ export function MessageHeader({
     >
       <Group justify="space-between" align="center" wrap="nowrap">
         {viber ? (
-          <Group gap={20} wrap="nowrap" style={{ minWidth: 0 }}>
+          <Group gap={20} wrap="nowrap" className="viber-header-person" style={{ minWidth: 0 }}>
             {avatarId && <ContactAvatar id={avatarId} name={name} size={52} editable />}
             <div style={{ minWidth: 0 }}>
               <Text fz={21} lh="28px" lineClamp={1} title={name} data-header-title>
@@ -89,59 +91,73 @@ export function MessageHeader({
             {title}
           </Text>
         )}
-        <Group gap="xs">
-          {hasMedia && onMediaGallery && (
-            <Tooltip label="Media gallery" position="bottom">
+        {viber ? (
+          // Viber's five icons; what the buttons below do is under its (i)
+          <ViberHeaderActions
+            swapped={swapped}
+            roleSwapLabel={roleSwapTooltip}
+            onRoleSwap={onRoleSwap}
+            onMediaGallery={hasMedia ? onMediaGallery : undefined}
+            onSearchToggle={onSearchToggle}
+            isSearchOpen={isSearchOpen}
+            onLoadAll={hasMoreMessages ? onLoadAll : undefined}
+            isLoadingAll={isLoadingAll}
+          />
+        ) : (
+          <Group gap="xs">
+            {hasMedia && onMediaGallery && (
+              <Tooltip label="Media gallery" position="bottom">
+                <ActionIcon
+                  variant="subtle"
+                  color="gray"
+                  onClick={onMediaGallery}
+                  size="lg"
+                >
+                  <IconPhoto size={20} />
+                </ActionIcon>
+              </Tooltip>
+            )}
+            {hasMoreMessages && onLoadAll && (
+              <Tooltip label="Load all messages" position="bottom">
+                <ActionIcon
+                  variant="subtle"
+                  color="gray"
+                  onClick={onLoadAll}
+                  size="lg"
+                  aria-label="Load all messages"
+                  loading={isLoadingAll}
+                  disabled={isLoadingAll}
+                >
+                  <IconDownload size={20} />
+                </ActionIcon>
+              </Tooltip>
+            )}
+            {onSearchToggle && (
+              <Tooltip label="Search messages" position="bottom">
+                <ActionIcon
+                  aria-label="Search messages"
+                  variant={isSearchOpen ? "filled" : "subtle"}
+                  color={isSearchOpen ? "blue" : "gray"}
+                  onClick={onSearchToggle}
+                  size="lg"
+                >
+                  <IconSearch size={20} />
+                </ActionIcon>
+              </Tooltip>
+            )}
+            <Tooltip label={roleSwapTooltip} position="bottom">
               <ActionIcon
-                variant="subtle"
-                color="gray"
-                onClick={onMediaGallery}
+                aria-label={roleSwapTooltip}
+                variant={swapped ? "filled" : "subtle"}
+                color={swapped ? "blue" : "gray"}
+                onClick={onRoleSwap}
                 size="lg"
               >
-                <IconPhoto size={20} />
+                <IconArrowsExchange size={20} />
               </ActionIcon>
             </Tooltip>
-          )}
-          {hasMoreMessages && onLoadAll && (
-            <Tooltip label="Load all messages" position="bottom">
-              <ActionIcon
-                variant="subtle"
-                color="gray"
-                onClick={onLoadAll}
-                size="lg"
-                aria-label="Load all messages"
-                loading={isLoadingAll}
-                disabled={isLoadingAll}
-              >
-                <IconDownload size={20} />
-              </ActionIcon>
-            </Tooltip>
-          )}
-          {onSearchToggle && (
-            <Tooltip label="Search messages" position="bottom">
-              <ActionIcon
-                aria-label="Search messages"
-                variant={isSearchOpen ? "filled" : "subtle"}
-                color={isSearchOpen ? "blue" : "gray"}
-                onClick={onSearchToggle}
-                size="lg"
-              >
-                <IconSearch size={20} />
-              </ActionIcon>
-            </Tooltip>
-          )}
-          <Tooltip label={roleSwapTooltip} position="bottom">
-            <ActionIcon
-              aria-label={roleSwapTooltip}
-              variant={swapped ? "filled" : "subtle"}
-              color={swapped ? "blue" : "gray"}
-              onClick={onRoleSwap}
-              size="lg"
-            >
-              <IconArrowsExchange size={20} />
-            </ActionIcon>
-          </Tooltip>
-        </Group>
+          </Group>
+        )}
       </Group>
     </Paper>
   );

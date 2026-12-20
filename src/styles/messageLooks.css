@@ -65,3 +65,53 @@
 [data-viber-call] abbr {
   text-decoration: none;
 }
+
+/*
+ * The Viber chat header's icons: five, evenly spaced, as in Viber for desktop. The
+ * header is a container, so a narrow pane is told from a wide one whatever the window.
+ */
+.viber-header {
+  container-type: inline-size;
+}
+
+.viber-header-actions {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 8px;
+}
+
+.viber-header-button {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+}
+
+/* Does nothing, and doesn't pretend to: no pointer, no hover, no press */
+.viber-header-dummy {
+  cursor: default;
+}
+
+/* In a narrow pane the name and number matter more than three icons that do nothing:
+   those go, and search and (i) stay, closer to the edge */
+@container (max-width: 520px) {
+  .viber-header-dummy {
+    display: none;
+  }
+
+  .viber-header-actions {
+    gap: 2px;
+  }
+
+  .viber-header-person {
+    gap: 12px !important;
+  }
+}

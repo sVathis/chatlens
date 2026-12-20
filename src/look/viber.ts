@@ -14,6 +14,16 @@ export const VIBER_QUOTE_OTHER = "light-dark(#f0eff4, #3a3a40)";
 export const VIBER_CALL_PILL = "light-dark(#757477, #3a3a40)";
 export const VIBER_CALL_ICON = "light-dark(#5a595c, #55555c)";
 
+/**
+ * The icons in the chat header: Viber's dark grey outlines, and its purple for the (i).
+ * Both are over 3:1 on the header's white and on its dark-scheme grey.
+ */
+export const VIBER_HEADER_ICON = "light-dark(#4a4a4f, #c9c9cf)";
+export const VIBER_HEADER_INFO = "light-dark(#7360f2, #b1a6ff)";
+/** Viber draws them about 26px high with a thin line. */
+export const VIBER_HEADER_ICON_SIZE = 26;
+export const VIBER_HEADER_ICON_STROKE = 1.5;
+
 // To the second: the times are kept as a record of when each message was sent
 const TIME = new Intl.DateTimeFormat("en-US", {
   hour: "numeric",
