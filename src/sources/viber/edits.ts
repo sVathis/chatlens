@@ -8,9 +8,13 @@ import type { ViberMsg } from "./types";
  *
  * They are told apart from a message someone really sent twice by the edit mark and the
  * text: a record marked edited is folded into an earlier one that is not, by the same
- * person, of the same kind and with exactly the same text. Edit records in between, whose
- * text is nearly the same, are that message's earlier wordings and are folded with it.
- * Anything less certain is left as it is in the export: two bubbles.
+ * person, of the same kind and with exactly the same text. Going back from the last such
+ * record to the message, the same person's edit records of that kind whose text is nearly
+ * the same are its earlier wordings and are folded with it; the first that isn't nearly
+ * the same ends them, and what is before it stays a message of its own. Nothing in the
+ * export tells an earlier wording from a near copy the person sent and edited in that
+ * time, so "nearly" is strict. Anything less certain is left as it is in the export: two
+ * bubbles.
  */
 
 /** A short text may simply be said again ("ok"), so its edit must follow within the hour. */
@@ -18,8 +22,8 @@ const SHORT_TEXT = 40;
 const SHORT_WINDOW_MS = 60 * 60 * 1000;
 /** A long text the same to the letter and marked edited is no coincidence, a day apart or not. */
 const LONG_WINDOW_MS = 24 * 60 * 60 * 1000;
-/** How alike an edit in between must be to the final text (1 is the same pairs of letters). */
-const SIMILAR = 0.6;
+/** How alike an earlier wording must be to the final text (1 is the same pairs of letters). */
+const SIMILAR = 0.8;
 
 const FOLDED_KINDS = new Set(["text", "link", "post"]);
 
@@ -90,22 +94,32 @@ export function findViberEditFolds(messages: ViberMsg[]): ViberEditFolds {
     originals.set(original.id, { message: original, until: message.timestamp });
   }
 
-  // The earlier wordings: edit records between a message and its last edit
+  // The earlier wordings: going back from a message's last edit record, the same person's
+  // edit records of its kind, as long as each says nearly what the message says
   if (originals.size) {
-    const open = new Map<string, Original[]>();
+    const editedBy = new Map<string, ViberMsg[]>();
     for (const message of byTime) {
-      const started = originals.get(message.id);
-      if (started) open.set(message.from, [...(open.get(message.from) ?? []), started]);
-      if (!message.edited || !foldable(message) || into.has(message.id)) continue;
-      const candidates = (open.get(message.from) ?? []).filter(
-        (original) =>
-          original.until >= message.timestamp &&
-          original.message.kind === message.kind &&
-          textSimilarity(original.message.text!, message.text!) >= SIMILAR,
-      );
-      // Between two messages it could be an edit of, it stays a message of its own
-      if (candidates.length === 1) into.set(message.id, candidates[0].message.id);
+      if (!message.edited || !foldable(message)) continue;
+      const records = editedBy.get(message.from);
+      if (records) records.push(message);
+      else editedBy.set(message.from, [message]);
     }
+    const claims = new Map<string, string[]>();
+    for (const { message: original, until } of originals.values()) {
+      const records = editedBy.get(original.from) ?? [];
+      for (let i = records.length - 1; i >= 0; i--) {
+        const record = records[i];
+        if (record.timestamp > until || record.kind !== original.kind) continue;
+        if (record.timestamp < original.timestamp) break;
+        // Edit records already matched to a message (this one or another) are passed over
+        if (into.has(record.id)) continue;
+        // Something else said and edited ends them
+        if (textSimilarity(original.text!, record.text!) < SIMILAR) break;
+        claims.set(record.id, [...(claims.get(record.id) ?? []), original.id]);
+      }
+    }
+    // Between two messages it could be an edit of, it stays a message of its own
+    for (const [id, by] of claims) if (by.length === 1) into.set(id, by[0]);
   }
 
   const edits = new Map<string, ViberMsg[]>();

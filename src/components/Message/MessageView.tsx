@@ -35,6 +35,7 @@ import {
   filterMessages,
 } from "../../utils/messageSearch";
 import {
+  getCoverIndex,
   getRequiredMessageCount,
   resolveDisplayedMessage,
 } from "../../utils/messageLocator";
@@ -194,20 +195,28 @@ export function MessageView() {
    * Deep link step 1: make sure the processed range includes the target (plus context)
    * and clear any search filter that could hide it. Runs after the reset effects above,
    * so it wins over the reset to the initial message count when the conversation changes.
+   * A record shown on an older message (a Viber edit record) needs that message loaded.
    */
   const targetRawIndex = activeTarget?.rawIndex;
+  const targetCoverIndex = useMemo(
+    () =>
+      targetRawIndex === undefined || !conversation
+        ? undefined
+        : getCoverIndex(conversation.messages, targetRawIndex, source.shownWith),
+    [targetRawIndex, conversation, source],
+  );
   useEffect(() => {
-    if (pendingRequestId === null || targetRawIndex === undefined || !conversation) {
+    if (pendingRequestId === null || targetCoverIndex === undefined || !conversation) {
       return;
     }
     const required = getRequiredMessageCount(
-      targetRawIndex,
+      targetCoverIndex,
       conversation.messages.length,
     );
     setLoadedMessageCount((prev) => Math.max(prev, required));
     clearSearch();
     setCurrentMatchIndex(0);
-  }, [pendingRequestId, targetRawIndex, conversation, setLoadedMessageCount, clearSearch]);
+  }, [pendingRequestId, targetCoverIndex, conversation, setLoadedMessageCount, clearSearch]);
 
   // Deep link step 2: find the displayed bubble that represents the original message
   const isProcessedForView =
@@ -221,8 +230,17 @@ export function MessageView() {
       processedMessages,
       processedRawCount,
       source.typeOf,
+      targetCoverIndex,
     );
-  }, [activeTarget, conversation, isProcessedForView, processedMessages, processedRawCount, source]);
+  }, [
+    activeTarget,
+    conversation,
+    isProcessedForView,
+    processedMessages,
+    processedRawCount,
+    source,
+    targetCoverIndex,
+  ]);
 
   const targetDisplayId =
     targetResolution && targetResolution.status !== "loading"

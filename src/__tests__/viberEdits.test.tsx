@@ -6,7 +6,12 @@ import { viberSource } from "../sources/viber";
 import { textSimilarity } from "../sources/viber/edits";
 import type { ViberExport, ViberMessage } from "../sources/viber/types";
 import { useMessageStore } from "../store/messageStore";
-import { findRawMessageIndex, resolveDisplayedMessage } from "../utils/messageLocator";
+import {
+  findRawMessageIndex,
+  getCoverIndex,
+  getRequiredMessageCount,
+  resolveDisplayedMessage,
+} from "../utils/messageLocator";
 import { filterMessages } from "../utils/messageSearch";
 import { installLayout } from "./fixtures/layout";
 import { renderInApp, unmountApp, waitFor } from "./fixtures/renderApp";
@@ -124,6 +129,30 @@ describe("a Viber message kept once for each edit", () => {
     }
   });
 
+  it("is where a link to an edit record leads, however far back the message is", () => {
+    const said = Array.from({ length: 80 }, (_, i) => alice(1000 + i, HOUR + i * MINUTE, `Synthetic filler ${i}.`));
+    const records = [alice(1, 0, FINAL), ...said, alice(2, 3 * HOUR, FINAL, EDITED)];
+    const { conversation } = show(records);
+    const messages = conversation.messages;
+    const index = findRawMessageIndex(messages, "2");
+    const cover = getCoverIndex(messages, index, viberSource.shownWith);
+    expect(cover).toBe(findRawMessageIndex(messages, "1"));
+    expect(getCoverIndex(messages, findRawMessageIndex(messages, "1000"), viberSource.shownWith)).toBe(
+      findRawMessageIndex(messages, "1000"),
+    );
+
+    // The link's own context doesn't reach the message: it is still loading, not hidden
+    const near = getRequiredMessageCount(index, messages.length);
+    expect(near).toBeLessThanOrEqual(cover);
+    const nearShown = show(records, near).shown;
+    expect(resolveDisplayedMessage(messages, index, nearShown, near, viberSource.typeOf, cover)).toEqual({ status: "loading" });
+
+    const far = getRequiredMessageCount(cover, messages.length);
+    expect(
+      resolveDisplayedMessage(messages, index, show(records, far).shown, far, viberSource.typeOf, cover),
+    ).toEqual({ status: "merged", displayId: "1" });
+  });
+
   it("is found by a word that only an earlier wording has", () => {
     const { shown } = show(FOUR_RECORDS);
     expect(filterMessages(shown, "enuogh").map((m) => m.id)).toEqual(["204"]);
@@ -143,6 +172,24 @@ describe("a Viber message kept once for each edit", () => {
       conversation.reactions,
     );
     expect(shown.find((m) => m.id === "204")?.reactions?.length).toBe(1);
+  });
+
+  it("adds up the reactions given to the message and to its edit records", () => {
+    const records = structuredClone(FOUR_RECORDS);
+    records[0].reactions = { others: { "2": 1 } };
+    records[4].reactions = { others: { "2": 1, "1": 1 } };
+    const chat = chatOf(records);
+    const conversation = chat.conversations[0];
+    const shown = processForDisplay(
+      viberSource,
+      conversation.messages,
+      { ownerId: chat.ownerId, swapped: false },
+      conversation.reactions,
+    );
+    expect(shown.find((m) => m.id === "204")?.reactions).toEqual([
+      { emoji: "\u2764\ufe0f", count: 2 },
+      { emoji: "\u{1F44D}", count: 1 },
+    ]);
   });
 
   it("is folded when its only edit record says what it says", () => {
@@ -209,6 +256,27 @@ describe("what is not folded, because it may be two messages", () => {
 
   it("a near copy that no record matches to the letter", () => {
     expect(idsOf([alice(1, 0, FINAL), alice(2, MINUTE, TYPO, EDITED)])).toEqual(["1", "2"]);
+  });
+
+  it("an edited record in between that is only somewhat like the message", () => {
+    const LIKE = "A synthetic message, long enough that it is told from others, and about something else.";
+    expect(textSimilarity(FINAL, LIKE)).toBeGreaterThan(0.6);
+    expect(textSimilarity(FINAL, LIKE)).toBeLessThan(0.8);
+    expect(
+      idsOf([alice(1, 0, FINAL), alice(2, MINUTE, LIKE, EDITED), alice(3, 2 * MINUTE, FINAL, EDITED)]),
+    ).toEqual(["1", "2"]);
+  });
+
+  it("a near copy before something else said and edited, going back from the last edit", () => {
+    const { shown, ids } = show([
+      alice(1, 0, FINAL),
+      alice(2, MINUTE, TYPO, EDITED),
+      alice(3, 2 * MINUTE, "An unrelated synthetic message that was edited where it stands.", EDITED),
+      alice(4, 3 * MINUTE, TYPO_2, EDITED),
+      alice(5, 4 * MINUTE, FINAL, EDITED),
+    ]);
+    expect(ids).toEqual(["1", "2", "3"]);
+    expect(shown.find((m) => m.id === "1")?.mergedIds).toEqual(["4", "5"]);
   });
 
   it("a near copy after the last edit, or between two messages it could belong to", () => {

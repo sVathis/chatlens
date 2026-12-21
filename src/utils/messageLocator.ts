@@ -29,6 +29,22 @@ export function canShowDeepLink(
 }
 
 /**
+ * The furthest raw index that must be processed for the message at `rawIndex` to be
+ * shown: its own, or that of the older message it is shown as part of (a Viber edit
+ * record is shown on the message it edits; see SourceAdapter.shownWith).
+ */
+export function getCoverIndex(
+  messages: SourceMessage[],
+  rawIndex: number,
+  shownWith?: (messages: SourceMessage[], messageId: string) => string | undefined,
+): number {
+  const target = messages[rawIndex];
+  const shownWithId = target && shownWith?.(messages, target.id);
+  if (shownWithId === undefined) return rawIndex;
+  return Math.max(rawIndex, findRawMessageIndex(messages, shownWithId));
+}
+
+/**
  * Number of raw messages that must be processed so the message at `rawIndex`
  * is included, plus some older messages for context above it.
  * The list is processed from index 0, so this is a prefix length.
@@ -84,6 +100,8 @@ export type DisplayedMessageResolution =
  * @param processedRawCount - how many raw messages `processed` covers
  * @param typeOf - names the kind of a raw message (SourceAdapter.typeOf), reported for
  *   messages that are not displayed
+ * @param coverIndex - the furthest raw index the target needs processed (getCoverIndex);
+ *   until it is, the target is still loading
  */
 export function resolveDisplayedMessage(
   rawMessages: SourceMessage[],
@@ -91,9 +109,10 @@ export function resolveDisplayedMessage(
   processed: ProcessedMessage[],
   processedRawCount: number,
   typeOf: (message: SourceMessage) => string,
+  coverIndex: number = rawIndex,
 ): DisplayedMessageResolution {
   const target = rawMessages[rawIndex];
-  if (!target || processedRawCount <= rawIndex) {
+  if (!target || processedRawCount <= Math.max(rawIndex, coverIndex)) {
     return { status: "loading" };
   }
 

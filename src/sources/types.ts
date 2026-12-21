@@ -46,6 +46,13 @@ export interface SourceAdapter {
   process(messages: SourceMessage[], options: ProcessOptions): ProcessedMessage[];
   /** One line about a conversation's newest message, for the conversation list. */
   preview(messages: SourceMessage[], ownerId: string): string;
+  /**
+   * The ID of the message a record is shown as part of, when that may be further down
+   * the list (older) than the record itself, as a Viber edit record is shown on the
+   * message it edits; undefined for a record shown on its own. A link to the record
+   * must load that message.
+   */
+  shownWith?(messages: SourceMessage[], messageId: string): string | undefined;
   /** Names the kind of a message the viewer doesn't display, for the link notice. */
   typeOf(message: SourceMessage): string;
   /** A person or conversation ID in the form to show to the user. */

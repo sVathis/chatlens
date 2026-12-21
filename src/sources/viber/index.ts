@@ -1,5 +1,6 @@
 import type { SourceMessage } from "../../model/chat";
 import type { SourceAdapter } from "../types";
+import { findViberEditFolds } from "./edits";
 import { fromViberJson, isViberFolder, isViberJson, loadViberFolder } from "./load";
 import { viberMedia } from "./media";
 import { processViberMessages, viberPreview } from "./process";
@@ -19,6 +20,8 @@ export const viberSource: SourceAdapter = {
   process: (messages, options) => processViberMessages(asViber(messages), options),
   // Newest first, as in every conversation
   preview: (messages) => viberPreview(asViber(messages)[0]),
+  // An edit record is shown on the message it edits, which is older (see edits.ts)
+  shownWith: (messages, messageId) => findViberEditFolds(asViber(messages)).into.get(messageId),
   typeOf: (message) => (message as ViberMsg).kind,
 
   // The IDs this adapter makes ("viber:self", "viber:12") aren't names; the export's own
