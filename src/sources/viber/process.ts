@@ -1,6 +1,7 @@
 import type { MediaFiles } from "../../model/chat";
 import type { ProcessedMessage } from "../../types/messages";
 import type { ProcessOptions } from "../types";
+import { findViberEditFolds } from "./edits";
 import { mediaKey } from "./load";
 import { baseName, hasMedia } from "./media";
 import type { ViberMsg } from "./types";
@@ -232,13 +233,27 @@ function processMessage(
   return shown;
 }
 
-/** The displayed form of the first `limit` messages of a Viber chat (newest first). */
+/**
+ * The displayed form of the first `limit` messages of a Viber chat (newest first). A
+ * message Viber kept once for each edit (see edits.ts) is shown once, where and when it
+ * was sent, with its edits listed on it; its edit records aren't bubbles of their own.
+ */
 export function processViberMessages(messages: ViberMsg[], options: ProcessOptions): ProcessedMessage[] {
   const { ownerId, swapped, mediaFiles, limit } = options;
   const end = limit ? Math.min(limit, messages.length) : messages.length;
+  const folds = findViberEditFolds(messages);
   const shown: ProcessedMessage[] = [];
   for (let i = 0; i < end; i++) {
-    shown.push(processMessage(messages[i], ownerId, swapped, mediaFiles));
+    const message = messages[i];
+    if (folds.into.has(message.id)) continue;
+    const processed = processMessage(message, ownerId, swapped, mediaFiles);
+    const edits = folds.edits.get(message.id);
+    if (edits) {
+      processed.edited = true;
+      processed.mergedIds = edits.map((edit) => edit.id);
+      processed.edits = edits.map((edit) => ({ timestamp: isoTime(edit.timestamp), text: edit.text ?? "" }));
+    }
+    shown.push(processed);
   }
   return shown;
 }
