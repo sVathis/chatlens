@@ -174,7 +174,8 @@ describe("a Viber message kept once for each edit", () => {
     expect(shown.find((m) => m.id === "204")?.reactions?.length).toBe(1);
   });
 
-  it("adds up the reactions given to the message and to its edit records", () => {
+  it("shows the message's own reactions, not those an edit record may have copied", () => {
+    // An edit record can be a copy of the message, reactions and all: adding them would count twice
     const records = structuredClone(FOUR_RECORDS);
     records[0].reactions = { others: { "2": 1 } };
     records[4].reactions = { others: { "2": 1, "1": 1 } };
@@ -187,8 +188,7 @@ describe("a Viber message kept once for each edit", () => {
       conversation.reactions,
     );
     expect(shown.find((m) => m.id === "204")?.reactions).toEqual([
-      { emoji: "\u2764\ufe0f", count: 2 },
-      { emoji: "\u{1F44D}", count: 1 },
+      { emoji: "\u2764\ufe0f", count: 1 },
     ]);
   });
 
