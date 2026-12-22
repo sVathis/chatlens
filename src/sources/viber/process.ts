@@ -287,7 +287,8 @@ export function viberPreview(message: ViberMsg | undefined): string {
       return oneLine(`${KIND_LABEL.contact} ${message.contact?.name ?? ""}`, PREVIEW_MAX_LENGTH);
     case "link":
       return oneLine(
-        message.text !== undefined
+        // An export may write null for no text: fall back to the link then, as for undefined
+        typeof message.text === "string"
           ? plainViberText(message.text)
           : (message.link?.title ?? message.link?.url ?? ""),
         PREVIEW_MAX_LENGTH,

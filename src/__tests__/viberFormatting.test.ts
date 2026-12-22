@@ -95,10 +95,34 @@ describe("Viber's text formatting", () => {
     expect(textToHtml("*see https://example.com/a_b now*")).toBe(
       `<strong>see ${link("https://example.com/a_b")} now</strong>`,
     );
-    // An underscore at the end of an address stays in it when nothing opened italics
+    // A marker at the end of an address stays in it when nothing opened that formatting
     expect(textToHtml("https://example.com/x_")).toBe(link("https://example.com/x_"));
-    // Markers in an address never close formatting opened before it
-    expect(textToHtml("_go to https://example.com/a_ b")).toBe(`_go to ${link("https://example.com/a_")} b`);
+    expect(textToHtml("see http://host/~ and https://example.com/q=a*")).toBe(
+      `see ${link("http://host/~")} and ${link("https://example.com/q=a*")}`,
+    );
+    expect(textToHtml("_a_ then https://example.com/b_")).toBe(
+      `<em>a</em> then ${link("https://example.com/b_")}`,
+    );
+    // ...and closes formatting opened before the address, wherever that opened
+    expect(textToHtml("_see https://example.com/page_")).toBe(`<em>see ${link("https://example.com/page")}</em>`);
+    expect(textToHtml("_go to https://example.com/a_ b")).toBe(`<em>go to ${link("https://example.com/a")}</em> b`);
+    expect(textToHtml("~old: https://example.com/x~.")).toBe(`<s>old: ${link("https://example.com/x")}</s>.`);
+    expect(textToHtml("*_https://example.com/x_*")).toBe(`<strong><em>${link("https://example.com/x")}</em></strong>`);
+    // Formatting opened on an earlier line is over, so the marker is the address's
+    expect(textToHtml("_open\nhttps://example.com/x_")).toBe(`_open<br>${link("https://example.com/x_")}`);
+    // A marker in an address never closes formatting opened before it
+    expect(textToHtml("*see https://example.com/a*b now*")).toBe(
+      `<strong>see ${link("https://example.com/a*b")} now</strong>`,
+    );
+  });
+
+  it("doesn't let a marker inside monospace close formatting around it", () => {
+    expect(textToHtml("*see ```x* y``` now*")).toBe("<strong>see <code>x* y</code> now</strong>");
+    expect(textToHtml("_a ```b_``` c ```d_``` e_")).toBe("<em>a <code>b_</code> c <code>d_</code> e</em>");
+    // With no closer after the monospace, nothing is formatted
+    expect(textToHtml("*see ```x* y```")).toBe("*see <code>x* y</code>");
+    // A monospace marker that doesn't pair leaves the closer as it was
+    expect(textToHtml("*see ``` x*")).toBe("<strong>see ``` x</strong>");
   });
 
   it("is cut into spans, and read as plain text without the markers", () => {
@@ -179,6 +203,16 @@ describe("formatted Viber messages in the viewer", () => {
       "A synthetic message that is long enough to be told apart, about nothing at all.",
     ]);
     expect(viberSource.preview(conversation.messages, chat.ownerId)).toBe("Fine, see you then");
+  });
+
+  it("previews a link whose text the export wrote as null by its title", () => {
+    const linked = show([
+      alice(200, 0, null as unknown as string, {
+        kind: "link",
+        link: { url: "https://example.com/page", title: "A synthetic page" },
+      }),
+    ]);
+    expect(viberSource.preview(linked.conversation.messages, linked.chat.ownerId)).toBe("A synthetic page");
   });
 
   it("is found by its words, not by its markers, and highlighted inside the formatting", () => {

@@ -12,29 +12,13 @@ export function escapeHtml(text: string): string {
 }
 
 const URL_PATTERN = /https?:\/\/[^\s<>"]+/gi;
-// What ends a sentence rather than an address: "see https://example.com/a." / "(https://…)",
-// or closes Viber formatting around it: "*https://example.com*"
-const TRAILING = /[.,;:!?)\]}'"*~`]+$/;
+// What ends a sentence rather than an address: "see https://example.com/a." / "(https://…)"
+const TRAILING_PUNCTUATION = /[.,;:!?)\]}'"]+$/;
 
 /** A web address in message text: where it starts and ends. */
 interface LinkRange {
   start: number;
   end: number;
-}
-
-function findLinks(text: string): LinkRange[] {
-  const links: LinkRange[] = [];
-  for (const match of text.matchAll(URL_PATTERN)) {
-    const start = match.index ?? 0;
-    let url = match[0].replace(TRAILING, "");
-    // "_https://example.com_": the underscore closes italics around the address. Only then,
-    // as an address may well end in one
-    if (text[start - 1] === "_") url = url.replace(/_+$/, "").replace(TRAILING, "");
-    // "https://" alone (or with only punctuation after it) is not an address
-    if (url.length <= "https://".length) continue;
-    links.push({ start, end: start + url.length });
-  }
-  return links;
 }
 
 /**
@@ -78,12 +62,124 @@ function firstFrom(positions: number[], from: number): number {
   return low < positions.length ? positions[low] : -1;
 }
 
+/**
+ * Whether the run of markers from `at` to `end` is placed to open formatting: right before
+ * text (monospace may be followed by a space or line break), and not part of a word.
+ */
+function isOpener(text: string, at: number, end: number): boolean {
+  const char = text[at];
+  return (
+    text[at - 1] !== char &&
+    !isWord(text[at - 1]) &&
+    end < text.length &&
+    (char === MONO || !isSpace(text[end]))
+  );
+}
+
+/**
+ * Whether the run of markers from `at` to `end` is placed to close formatting: right after
+ * text (not after a space, except for monospace) and not followed by a letter or digit:
+ * "*Viber* bots" closes, "*Viber*bots" doesn't.
+ */
+function isCloser(text: string, at: number, end: number): boolean {
+  const before = text[at - 1];
+  return before !== undefined && (text[at] === MONO || !isSpace(before)) && !isWord(text[end]);
+}
+
+/** Whether a run of `length` markers of `char` can be a marker at all ("*", "**", "```"). */
+const fits = (char: string, length: number) => (char === MONO ? length === 3 : length <= 2);
+
+/**
+ * The formatting markers open at a point of the text, read the way parseViberText reads
+ * them, for telling a marker that closes formatting around a web address
+ * ("*https://example.com*", "_see https://example.com/page_") from one that is part of
+ * the address ("https://example.com/x_"). It reads the text once, in order.
+ */
+class OpenMarkers {
+  /** The open marker of each character: "*", "__", "```"… */
+  private readonly open = new Map<string, string>();
+  private at = 0;
+
+  constructor(private readonly text: string) {}
+
+  /** Reads the text on to `to`. */
+  readTo(to: number): void {
+    const { text, open } = this;
+    while (this.at < to) {
+      const at = this.at;
+      const char = text[at];
+      if (char === "\n") {
+        // Bold, italic and strikethrough end on their line
+        for (const marker of [...open.keys()]) if (marker !== MONO) open.delete(marker);
+        this.at++;
+        continue;
+      }
+      if (!(char in MARKERS) && char !== MONO) {
+        this.at++;
+        continue;
+      }
+      const end = runEnd(text, at);
+      this.at = end;
+      if (!fits(char, end - at)) continue;
+      // What is in monospace is shown as typed
+      if (char !== MONO && open.has(MONO)) continue;
+      const opened = open.get(char);
+      if (opened !== undefined) {
+        if (opened.length === end - at && isCloser(text, at, end)) open.delete(char);
+      } else if (isOpener(text, at, end)) {
+        open.set(char, text.slice(at, end));
+      }
+    }
+  }
+
+  /** Goes past a part of the text that holds no formatting (a web address). */
+  skipTo(to: number): void {
+    this.at = Math.max(this.at, to);
+  }
+
+  /** Whether `marker` ("*", "__"…) is open, so that it would close formatting here. */
+  closes(marker: string): boolean {
+    return this.open.get(marker[0]) === marker;
+  }
+}
+
+/**
+ * The web addresses in message text. Punctuation at the end of one ends the sentence, not
+ * the address; a formatting marker at its end is the address's own ("https://example.com/x_")
+ * unless it closes formatting opened before it ("_see https://example.com/page_").
+ */
+function findLinks(text: string): LinkRange[] {
+  const links: LinkRange[] = [];
+  const open = new OpenMarkers(text);
+  for (const match of text.matchAll(URL_PATTERN)) {
+    const start = match.index ?? 0;
+    open.readTo(start);
+    let url = match[0];
+    for (let before = ""; before !== url; ) {
+      before = url;
+      url = url.replace(TRAILING_PUNCTUATION, "");
+      const last = url[url.length - 1];
+      if (!(last in MARKERS) && last !== MONO) continue;
+      let runStart = url.length - 1;
+      while (url[runStart - 1] === last) runStart--;
+      if (open.closes(url.slice(runStart))) url = url.slice(0, runStart);
+    }
+    // "https://" alone (or with only punctuation after it) is not an address
+    if (url.length <= "https://".length) continue;
+    links.push({ start, end: start + url.length });
+    open.skipTo(start + url.length);
+  }
+  return links;
+}
+
 interface Scan {
   text: string;
   /** Where each link starting at a position ends */
   linkEnds: Map<number, number>;
   /** Positions where a marker could close formatting, by marker ("*", "**", "```"…) */
   closers: Map<string, number[]>;
+  /** Positions where monospace could open */
+  monoOpeners: number[];
   /** The line each position is on */
   lines: Int32Array;
 }
@@ -97,9 +193,8 @@ function scanText(text: string): Scan {
     if (text[at] === "\n") line++;
   }
 
-  // A closing marker comes right after text (not after a space) and isn't followed by
-  // a letter or digit: "*Viber* bots" closes, "*Viber*bots" doesn't
   const closers = new Map<string, number[]>();
+  const monoOpeners: number[] = [];
   for (let at = 0; at < text.length; ) {
     const linkEnd = linkEnds.get(at);
     if (linkEnd !== undefined) {
@@ -112,18 +207,34 @@ function scanText(text: string): Scan {
       continue;
     }
     const end = runEnd(text, at);
-    const length = end - at;
-    const fits = char === MONO ? length === 3 : length <= 2;
-    const before = text[at - 1];
-    if (fits && before !== undefined && (char === MONO || !isSpace(before)) && !isWord(text[end])) {
-      const marker = char.repeat(length);
-      const positions = closers.get(marker);
-      if (positions) positions.push(at);
-      else closers.set(marker, [at]);
+    if (fits(char, end - at)) {
+      if (isCloser(text, at, end)) {
+        const marker = text.slice(at, end);
+        const positions = closers.get(marker);
+        if (positions) positions.push(at);
+        else closers.set(marker, [at]);
+      }
+      if (char === MONO && isOpener(text, at, end)) monoOpeners.push(at);
     }
     at = end;
   }
-  return { text, linkEnds, closers, lines };
+  return { text, linkEnds, closers, monoOpeners, lines };
+}
+
+/**
+ * Where monospace that opens from `from` on, before `close`, and closes after it ends, or
+ * -1: a marker at `close` is then inside the monospace, so it is text, as typed.
+ */
+function monoAcross(scan: Scan, from: number, close: number): number {
+  const monoClosers = scan.closers.get(MONO.repeat(3)) ?? [];
+  let opener = firstFrom(scan.monoOpeners, from);
+  while (opener >= 0 && opener < close) {
+    const shut = firstFrom(monoClosers, opener + 4);
+    if (shut < 0) return -1;
+    if (shut > close) return shut + 3;
+    opener = firstFrom(scan.monoOpeners, shut + 3);
+  }
+  return -1;
 }
 
 /** Formatting that opens at `at` and closes before `to`, if any: the span and where it ends. */
@@ -144,7 +255,16 @@ function formattingAt(
   // "* not bold*": an opening marker comes right before text
   if (end >= to || (kind !== "mono" && isSpace(text[end]))) return undefined;
 
-  const close = firstFrom(scan.closers.get(text.slice(at, end)) ?? [], end + 1);
+  const closers = scan.closers.get(text.slice(at, end)) ?? [];
+  let close = firstFrom(closers, end + 1);
+  // A marker inside monospace is text, so it closes nothing: "*see ```x* y``` now*" is bold
+  // up to the last star
+  for (let from = end; kind !== "mono" && close >= 0; ) {
+    const after = monoAcross(scan, from, close);
+    if (after < 0) break;
+    close = firstFrom(closers, after);
+    from = after;
+  }
   if (close < 0 || close + length > to) return undefined;
   // Monospace may run over lines; the others close on the line they open on
   if (kind !== "mono" && scan.lines[close] !== scan.lines[at]) return undefined;
