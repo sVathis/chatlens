@@ -108,6 +108,15 @@ describe("Viber's text formatting", () => {
     expect(textToHtml("_go to https://example.com/a_ b")).toBe(`<em>go to ${link("https://example.com/a")}</em> b`);
     expect(textToHtml("~old: https://example.com/x~.")).toBe(`<s>old: ${link("https://example.com/x")}</s>.`);
     expect(textToHtml("*_https://example.com/x_*")).toBe(`<strong><em>${link("https://example.com/x")}</em></strong>`);
+    // A "```" that never closes is text, so it doesn't keep the marker in the address
+    expect(textToHtml("Use ``` for code.\n_see https://example.com/page_")).toBe(
+      `Use \`\`\` for code.<br><em>see ${link("https://example.com/page")}</em>`,
+    );
+    expect(textToHtml("```x *see https://example.com/a*")).toBe(
+      `\`\`\`x <strong>see ${link("https://example.com/a")}</strong>`,
+    );
+    // ...while monospace that closes after the address holds it as typed
+    expect(textToHtml("```x _https://example.com/a_ y```")).toBe("<code>x _https://example.com/a_ y</code>");
     // Formatting opened on an earlier line is over, so the marker is the address's
     expect(textToHtml("_open\nhttps://example.com/x_")).toBe(`_open<br>${link("https://example.com/x_")}`);
     // A marker in an address never closes formatting opened before it

@@ -99,8 +99,16 @@ class OpenMarkers {
   /** The open marker of each character: "*", "__", "```"… */
   private readonly open = new Map<string, string>();
   private at = 0;
+  /** Where monospace could close, in order: a "```" that opens nothing before it is text */
+  private readonly monoClosers: number[] = [];
 
-  constructor(private readonly text: string) {}
+  constructor(private readonly text: string) {
+    for (let at = text.indexOf(MONO.repeat(3)); at >= 0; ) {
+      const end = runEnd(text, at);
+      if (fits(MONO, end - at) && isCloser(text, at, end)) this.monoClosers.push(at);
+      at = text.indexOf(MONO.repeat(3), end);
+    }
+  }
 
   /** Reads the text on to `to`. */
   readTo(to: number): void {
@@ -127,6 +135,9 @@ class OpenMarkers {
       if (opened !== undefined) {
         if (opened.length === end - at && isCloser(text, at, end)) open.delete(char);
       } else if (isOpener(text, at, end)) {
+        // "Use ``` for code": monospace that never closes is text, as parseViberText shows
+        // it, so it doesn't keep the markers after it from closing anything
+        if (char === MONO && firstFrom(this.monoClosers, end + 1) < 0) continue;
         open.set(char, text.slice(at, end));
       }
     }
