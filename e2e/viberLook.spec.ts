@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { crc32, deflateSync } from "node:zlib";
 import { CHATLENS_E2E_BASE_URL } from "../playwright.config";
 import type { ViberExport, ViberMessage } from "../src/sources/viber/types";
-import { overlaps, uploadInput } from "./helpers";
+import { linkedMessage, overlaps, uploadInput } from "./helpers";
 
 // A synthetic Viber export: one chat laid out like a typical exchange. No real content.
 const at = (h: number, m: number) => new Date(2023, 4, 24, h, m).getTime();
@@ -566,5 +566,76 @@ for (const width of [320, 375, 768]) {
     await expect(menu).toBeVisible();
     await menu.getByRole("menuitem", { name: "Switch back to your perspective" }).dispatchEvent("click");
     await expect(header.locator("[data-header-title]")).toHaveText(LONG_NAME);
+  });
+}
+
+// A message as Viber sometimes keeps it: once as sent (already with its final text) and
+// once more for each edit, with something else said in between
+const WORDING = "A synthetic message that is long enough to be told from a short one, about nothing at all.";
+const FIRST_EDIT = WORDING.replace("message", "mesage").replace("enough", "enuogh");
+const SECOND_EDIT = WORDING.replace("enough", "enuogh");
+const editedChat: ViberExport = {
+  ...data,
+  chats: [
+    {
+      ...data.chats[0],
+      messages: [
+        text("alice", at(12, 41), WORDING, { id: 9204 }),
+        text("alice", at(12, 42), "Something else, said in between.", { id: 9203 }),
+        text("alice", at(12, 43), FIRST_EDIT, { id: 9202, edited: true }),
+        text("alice", at(12, 43) + 16_000, SECOND_EDIT, { id: 9201, edited: true }),
+        text("alice", at(12, 43) + 34_000, WORDING, { id: 9200, edited: true }),
+      ],
+    },
+  ],
+};
+
+for (const width of [1400, 320]) {
+  test(`a message Viber kept once for each edit is one bubble, with its edits on "Edited" (${width}px)`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width, height: 820 });
+    await page.goto(CHATLENS_E2E_BASE_URL);
+    await uploadInput(page).setInputFiles({ ...upload, buffer: Buffer.from(JSON.stringify(editedChat)) });
+
+    // Two bubbles for five records: the message, when it was sent, and what followed it
+    const rows = page.locator("[data-viber-row]");
+    await expect(rows).toHaveCount(2);
+    const message = page.locator('[data-message-id="9204"]');
+    await expect(message.locator("[data-viber-bubble]")).toContainText(WORDING);
+    await expect(message.locator("[data-bubble-time]")).toHaveText("Edited 24 May 2023, 12:41:00 PM");
+    await expect(page.locator('[data-message-id="9203"] [data-edited]')).toHaveCount(0);
+
+    // "Edited" opens the edits, by keyboard too: each with its time, oldest first
+    const edited = message.getByRole("button", { name: "Edited" });
+    await edited.focus();
+    await page.keyboard.press("Enter");
+    const history = page.locator("[data-edit-history]");
+    await expect(history).toBeVisible();
+    await expect(history).toHaveCSS("opacity", "1");
+    await expect(history.locator("[data-edit-version]")).toHaveText([
+      `24 May 2023, 12:43:00 PM${FIRST_EDIT}`,
+      `24 May 2023, 12:43:16 PM${SECOND_EDIT}`,
+      `24 May 2023, 12:43:34 PM (as shown)${WORDING}`,
+    ]);
+    const inside = await history.evaluate((element) => {
+      const rect = element.getBoundingClientRect();
+      return rect.left >= 0 && rect.right <= window.innerWidth && rect.top >= 0 && rect.bottom <= window.innerHeight;
+    });
+    expect(inside).toBe(true);
+    await page.screenshot({ path: testInfo.outputPath(`viber-edits-${width}.png`) });
+    await page.keyboard.press("Escape");
+    await expect(history).toHaveCount(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+
+    // A link to one of the edit records (a report may hold one) opens the message
+    await page.evaluate(() => {
+      window.location.hash = "conversationId=viber%3A10&messageId=9201";
+    });
+    await expect(linkedMessage(page, "9204")).toBeVisible();
+
+    // A word that only an earlier wording has still finds it
+    await page.getByRole("button", { name: "Search messages" }).click();
+    await page.getByPlaceholder("Search messages...").fill("enuogh");
+    await expect(page.locator("[data-message-id]")).toHaveCount(1);
+    await expect(page.locator('[data-message-id="9204"]')).toBeVisible();
   });
 }

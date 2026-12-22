@@ -1,4 +1,4 @@
-import { Box, Paper, Stack, Text } from "@mantine/core";
+import { Box, Paper, Popover, Stack, Text } from "@mantine/core";
 import {
   IconArrowBackUp,
   IconArrowDownLeft,
@@ -7,6 +7,7 @@ import {
   IconPhone,
   IconVideo,
 } from "@tabler/icons-react";
+import { useState } from "react";
 import { avatarColor } from "../../look/avatar";
 import { viberLook as look } from "../../look";
 import {
@@ -36,16 +37,70 @@ const AVATAR_SIZE = 32;
 const TEXT_STYLE = { ...MESSAGE_TEXT_STYLE, fontSize: 16, lineHeight: "24px", wordSpacing: "normal" };
 
 /**
+ * "Edited" on a message whose edits the export recorded one by one: a button that lists
+ * them, each with when it was made and what the message then said. Viber shows only the
+ * last wording; an archive keeps the others within reach.
+ */
+function EditHistory({ edits }: { edits: NonNullable<ProcessedMessage["edits"]> }) {
+  const times = edits.length === 1 ? "once" : `${edits.length} times`;
+  const [opened, setOpened] = useState(false);
+  return (
+    <Popover position="top-end" width={420} shadow="md" withArrow opened={opened} onChange={setOpened}>
+      <Popover.Target>
+        <button
+          type="button"
+          className="viber-edited-button"
+          data-edited
+          data-edit-count={edits.length}
+          aria-expanded={opened}
+          onClick={() => setOpened((open) => !open)}
+          // The focus stays on the button, so Escape is heard here
+          onKeyDown={(event) => {
+            if (event.key === "Escape" && opened) {
+              event.stopPropagation();
+              setOpened(false);
+            }
+          }}
+          title={`Edited ${times}: show each edit`}
+        >
+          Edited
+        </button>
+      </Popover.Target>
+      <Popover.Dropdown data-edit-history style={{ maxWidth: "calc(100vw - 24px)", fontFamily: VIBER_FONT }}>
+        <Text fz={13} fw={600} mb={6}>
+          Edited {times}
+        </Text>
+        <Stack gap={8} style={{ maxHeight: 320, overflowY: "auto" }}>
+          {edits.map((edit, index) => (
+            <div key={index} data-edit-version>
+              <Text fz={12} style={{ color: VIBER_META_COLOR }} title={formatViberFullTime(edit.timestamp)}>
+                {formatViberDateTime(edit.timestamp)}
+                {index === edits.length - 1 ? " (as shown)" : ""}
+              </Text>
+              <Text fz={14} style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+                {edit.text}
+              </Text>
+            </div>
+          ))}
+        </Stack>
+      </Popover.Dropdown>
+    </Popover>
+  );
+}
+
+/**
  * The time at the bottom right of a bubble, like Viber's: "Edited 2:32 PM", with a reply
  * arrow on a message that replies to another. The full date is on hover.
  */
 function BubbleTime({
   timestamp,
   edited,
+  edits,
   reply,
 }: {
   timestamp: string;
   edited?: boolean;
+  edits?: ProcessedMessage["edits"];
   reply?: boolean;
 }) {
   return (
@@ -58,7 +113,13 @@ function BubbleTime({
       // Wraps between "Edited", the date and the time in a bubble too narrow for one line
       style={{ lineHeight: "18px", color: VIBER_META_COLOR }}
     >
-      {edited && <span data-edited>Edited </span>}
+      {edits?.length ? (
+        <>
+          <EditHistory edits={edits} />{" "}
+        </>
+      ) : (
+        edited && <span data-edited>Edited </span>
+      )}
       <DateTimeText text={formatViberDateTime(timestamp)} />
       {reply && (
         <IconArrowBackUp
@@ -337,7 +398,12 @@ export function ViberMessageBubble({
     />
   ) : null;
   const time = (
-    <BubbleTime timestamp={message.timestamp} edited={message.edited} reply={!!message.quote} />
+    <BubbleTime
+      timestamp={message.timestamp}
+      edited={message.edited}
+      edits={message.edits}
+      reply={!!message.quote}
+    />
   );
 
   let content: React.ReactNode;

@@ -12,7 +12,7 @@ export interface ProcessedMessage {
   isOwner: boolean;
   originalMessageType: string;
   mediaUrl?: string;
-  /** Original message IDs folded into this displayed message (e.g. translation pairs). */
+  /** Original message IDs folded into this displayed message (translation pairs, edit records). */
   mergedIds?: string[];
   /** Emoji sent in reaction to this message (see ChatConversation.reactions). */
   reactions?: Reaction[];
@@ -40,6 +40,12 @@ export interface ProcessedMessage {
   location?: { lat: number; lon: number };
   contactCard?: { name?: string; number?: string };
   edited?: boolean;
+  /**
+   * Each edit of the message that the source recorded, oldest first: when it was made
+   * and what the message then said (plain text). The last is what `content` shows.
+   * Their records' IDs are in `mergedIds`.
+   */
+  edits?: { timestamp: string; text: string }[];
   forwarded?: boolean;
   /**
    * What the source knows about a call beyond its text. With `sided`, `isOwner` says

@@ -3,9 +3,12 @@ import type { ProcessedMessage } from "../types/messages";
 
 /**
  * The messages with their reactions attached. `reactions` is keyed by original message
- * ID (ChatConversation.reactions); a message that stands for several (a translation pair)
- * takes the reactions of whichever of its IDs has them. Messages without any are
- * returned as they are.
+ * ID (ChatConversation.reactions). A message that stands for several records (a
+ * translation pair, a Viber message with its edit records) takes its own reactions, or,
+ * when it has none, those of the first of its other records that has any. They aren't
+ * added up: an edit record may be a copy of the message, reactions included, and adding
+ * them would count one reaction more than once. Messages without any are returned as
+ * they are.
  */
 export function withReactions(
   messages: ProcessedMessage[],

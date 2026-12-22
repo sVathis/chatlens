@@ -36,6 +36,7 @@ function stripHtmlForSearch(html: string): string {
  * Checks if a message matches the search query.
  * Searches in content, display name and the text of the message it quotes (which is on
  * screen in the reply, and may be the only copy when the quoted message isn't exported).
+ * A message's earlier wordings are searched too: they are a click away, on "Edited".
  */
 function messageMatchesSearch(
   message: ProcessedMessage,
@@ -47,6 +48,7 @@ function messageMatchesSearch(
   const contentText = stripHtmlForSearch(message.content).toLowerCase();
   const displayNameText = (message.displayName || "").toLowerCase();
   const quoteText = (message.quote?.text || "").toLowerCase();
+  if (message.edits?.some((edit) => edit.text.toLowerCase().includes(searchQuery))) return true;
 
   return (
     contentText.includes(searchQuery) ||
