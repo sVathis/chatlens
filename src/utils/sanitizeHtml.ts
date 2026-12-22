@@ -11,8 +11,9 @@ import type { ProcessedMessage } from "../types/messages";
  */
 export const MESSAGE_HTML_CONFIG = {
   // "abbr" with "title" carries a tooltip (text only), e.g. the name a call record has
-  // for someone the conversation shows under another name
-  ALLOWED_TAGS: ["strong", "a", "br", "sup", "em", "abbr"],
+  // for someone the conversation shows under another name. "s" and "code" are Viber's
+  // strikethrough and monospace
+  ALLOWED_TAGS: ["strong", "a", "br", "sup", "em", "s", "code", "abbr"],
   ALLOWED_ATTR: ["href", "target", "rel", "title"],
 };
 

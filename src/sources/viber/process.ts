@@ -5,7 +5,7 @@ import { findViberEditFolds } from "./edits";
 import { mediaKey } from "./load";
 import { baseName, hasMedia } from "./media";
 import type { ViberMsg } from "./types";
-import { escapeHtml, formatDuration, isoTime, oneLine, textToHtml } from "./text";
+import { escapeHtml, formatDuration, isoTime, oneLine, plainViberText, textToHtml } from "./text";
 
 const PREVIEW_MAX_LENGTH = 100;
 
@@ -109,7 +109,7 @@ function processMessage(
 
   const { replyTo } = message;
   if (replyTo && (replyTo.text || replyTo.messageId)) {
-    shown.quote = { text: replyTo.text ?? "" };
+    shown.quote = { text: plainViberText(replyTo.text ?? "") };
     if (replyTo.messageId) shown.quote.messageId = replyTo.messageId;
     if (replyTo.author) shown.quote.author = replyTo.author;
   }
@@ -251,7 +251,10 @@ export function processViberMessages(messages: ViberMsg[], options: ProcessOptio
     if (edits) {
       processed.edited = true;
       processed.mergedIds = edits.map((edit) => edit.id);
-      processed.edits = edits.map((edit) => ({ timestamp: isoTime(edit.timestamp), text: edit.text ?? "" }));
+      processed.edits = edits.map((edit) => ({
+        timestamp: isoTime(edit.timestamp),
+        text: plainViberText(edit.text ?? ""),
+      }));
     }
     shown.push(processed);
   }
@@ -261,7 +264,7 @@ export function processViberMessages(messages: ViberMsg[], options: ProcessOptio
 /** One plain-text line about a message, for the conversation list. */
 export function viberPreview(message: ViberMsg | undefined): string {
   if (!message) return "";
-  const caption = message.caption ? ` ${message.caption}` : "";
+  const caption = message.caption ? ` ${plainViberText(message.caption)}` : "";
   switch (message.kind) {
     case "call":
       return message.call
@@ -283,8 +286,13 @@ export function viberPreview(message: ViberMsg | undefined): string {
     case "contact":
       return oneLine(`${KIND_LABEL.contact} ${message.contact?.name ?? ""}`, PREVIEW_MAX_LENGTH);
     case "link":
-      return oneLine(message.text ?? message.link?.title ?? message.link?.url ?? "", PREVIEW_MAX_LENGTH);
+      return oneLine(
+        message.text !== undefined
+          ? plainViberText(message.text)
+          : (message.link?.title ?? message.link?.url ?? ""),
+        PREVIEW_MAX_LENGTH,
+      );
     default:
-      return oneLine(message.text ?? "", PREVIEW_MAX_LENGTH);
+      return oneLine(plainViberText(message.text ?? ""), PREVIEW_MAX_LENGTH);
   }
 }
