@@ -489,6 +489,16 @@ describe("showing Viber messages", () => {
       expect(call.from).toBe("viber:2");
     });
 
+    it("is marked missed, for Viber's red, only when the owner missed it", () => {
+      expect(withCall({ call: { missed: true, incoming: true } }).call).toMatchObject({ missed: true });
+      // Missed here but answered on another device: Viber says so, in grey
+      expect(withCall({ call: { missed: true, answeredElsewhere: true, incoming: true } }).call?.missed).toBeUndefined();
+      // A call the owner made that nobody answered says "No answer", and isn't one they missed
+      const noAnswer = withCall({ call: { missed: true, incoming: false } });
+      expect(noAnswer.content).toContain("No answer");
+      expect(noAnswer.call?.missed).toBeUndefined();
+    });
+
     it("is incoming or outgoing when the export says who rang, with its length", () => {
       expect(withCall({ outgoing: false, call: { incoming: true, durationMs: 65000 } })).toMatchObject({
         content: '<abbr title="Call with: Alice Example">Incoming call</abbr>' + "&nbsp; (1:05)",

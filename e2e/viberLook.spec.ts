@@ -137,11 +137,11 @@ test("shows a Viber chat like Viber for desktop, with a picture chosen for the c
   // The quoted message is in the chat: clicking the quote is how to get to it
   await expect(panel).toHaveAttribute("role", "button");
   await expect(panel).toHaveAttribute("data-quote-id", String(messages[3].id));
-  // The call: Viber's own grey bubble, with the time alone as Viber writes it
+  // The call: Viber's grey, darkened so its white text can be read, with the time alone as Viber writes it
   const call = page.locator("[data-viber-call]");
   await expect(call).toContainText("Call with Alice Example");
   await expect(call.locator("[data-call-time]")).toHaveText("8:37 PM");
-  await expect(call).toHaveCSS("background-color", "rgb(190, 189, 189)");
+  await expect(call).toHaveCSS("background-color", "rgb(117, 116, 119)");
   await page.screenshot({ path: testInfo.outputPath("viber-initials.png") });
 
   // On hover, the copy-link button shows in a place of its own, clear of the heart, for
@@ -345,13 +345,13 @@ test("a call is shown as Viber shows it when the export says what it was, and ne
     await expect(answered.locator("[data-call-icon]")).toHaveAttribute("data-call-icon", "video");
     const missed = row(5002).locator("[data-viber-call]");
     await expect(missed).toContainText("Missed call");
-    // Viber's red for a missed call, and its grey for any other
-    await expect(missed).toHaveCSS("background-color", "rgb(243, 140, 145)");
-    await expect(answered).toHaveCSS("background-color", "rgb(190, 189, 189)");
+    // Viber's red for a missed call and its grey for any other, darkened to be read
+    await expect(missed).toHaveCSS("background-color", "rgb(198, 47, 61)");
+    await expect(answered).toHaveCSS("background-color", "rgb(117, 116, 119)");
     // The badge is a darker grey, and red on a missed call
     const badge = (id: number) => row(id).locator("[data-call-icon]").locator("xpath=..");
-    await expect(badge(5003)).toHaveCSS("background-color", "rgb(126, 126, 126)");
-    await expect(badge(5004)).toHaveCSS("background-color", "rgb(227, 45, 66)");
+    await expect(badge(5003)).toHaveCSS("background-color", "rgb(90, 89, 92)");
+    await expect(badge(5004)).toHaveCSS("background-color", "rgb(163, 32, 47)");
     await expect(row(5004).locator("[data-viber-call]")).toHaveText(/Missed video call\s*11:50 PM/);
     // A call that was answered says how long it lasted, in brackets as in Viber
     await expect(row(5005).locator("[data-viber-call]")).toHaveText(/Incoming video call\s+\(0:29\)\s*11:53 PM/);

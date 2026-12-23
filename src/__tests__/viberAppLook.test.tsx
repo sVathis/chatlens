@@ -179,6 +179,18 @@ describe("Viber messages on screen", () => {
     expect(call.hasAttribute("data-call-missed")).toBe(false);
   });
 
+  it("show a call's date when its time is clicked or tapped, for there is no hover on a phone", async () => {
+    await renderBubbles(DIRECT);
+    const time = document.querySelector<HTMLButtonElement>("[data-viber-call] [data-call-time]")!;
+    const clock = time.textContent;
+    time.click();
+    await waitFor(() => time.getAttribute("aria-pressed") === "true", "the date shown");
+    expect(time.textContent).toMatch(/^\d{1,2} [A-Z][a-z]+ \d{4}, \d{1,2}:\d\d:\d\d [AP]M$/);
+    time.click();
+    await waitFor(() => time.getAttribute("aria-pressed") === "false", "the time alone again");
+    expect(time.textContent).toBe(clock);
+  });
+
   it("mark a missed call, which Viber shows in red, and no other call", async () => {
     await renderBubbles(DIRECT, (data) => {
       Object.assign(data.chats.find((c) => c.id === 10)!.messages.find((m) => m.id === 113)!, {

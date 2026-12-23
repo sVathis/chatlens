@@ -244,6 +244,9 @@ function CallPill({
 }) {
   const side = call?.sided ? (isOwner ? "end" : "start") : "center";
   const missed = call?.missed === true;
+  // The time alone, as Viber writes it; a click or tap shows the date too, for a phone has
+  // no hover to show the tooltip, and over the call's words the tooltip is whom it was with
+  const [fullTime, setFullTime] = useState(false);
   return (
     <Box
       ta={side === "center" ? "center" : side === "end" ? "right" : "left"}
@@ -271,7 +274,7 @@ function CallPill({
       >
         <Box style={{ minWidth: 0 }}>
           <Text fz={16} lh="22px" c="#ffffff" dangerouslySetInnerHTML={{ __html: html }} />
-          <Text fz={13} lh="18px" c="#ffffff" style={{ whiteSpace: "nowrap" }}>
+          <Text fz={13} lh="18px" c="#ffffff" style={{ whiteSpace: fullTime ? "normal" : "nowrap" }}>
             {call?.direction && (
               // Viber's thin arrow: down and left for a call that came in, turned round for one made
               <svg
@@ -295,7 +298,24 @@ function CallPill({
                 <path d="M11.5 1.5L1.5 11.5M1.5 4.5v7h7" />
               </svg>
             )}
-            <span data-call-time>{formatViberClock(timestamp)}</span>
+            <button
+              type="button"
+              data-call-time
+              aria-pressed={fullTime}
+              title={fullTime ? undefined : formatViberFullTime(timestamp)}
+              onClick={() => setFullTime((shown) => !shown)}
+              style={{
+                padding: 0,
+                border: 0,
+                background: "none",
+                color: "inherit",
+                font: "inherit",
+                textAlign: "inherit",
+                cursor: "pointer",
+              }}
+            >
+              {fullTime ? <DateTimeText text={formatViberDateTime(timestamp)} /> : formatViberClock(timestamp)}
+            </button>
           </Text>
         </Box>
         <Box

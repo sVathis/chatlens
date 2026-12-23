@@ -130,10 +130,14 @@ function processMessage(
       if (message.call) {
         const direction = callDirection(message);
         const sided = typeof message.call.outgoing === "boolean";
+        // Red only for a call the owner missed, the one callLabel calls "Missed call": not
+        // one answered on another device, nor one the owner made that wasn't answered
+        const missed =
+          message.call.missed === true && message.call.answeredElsewhere !== true && direction !== "outgoing";
         shown.call = {
           ...(direction ? { direction } : {}),
           ...(message.call.video === true ? { video: true } : {}),
-          ...(message.call.missed === true ? { missed: true } : {}),
+          ...(missed ? { missed: true } : {}),
           ...(sided ? { sided } : {}),
         };
         // The side Viber shows the call on, which a swapped view mirrors like any message
