@@ -56,7 +56,11 @@ function loadExport(change?: (data: ViberExport) => void): ChatExport {
 }
 
 /** A chat's messages as bubbles, without the virtualised list. */
-async function renderBubbles(conversationId: string, change?: (data: ViberExport) => void) {
+async function renderBubbles(
+  conversationId: string,
+  change?: (data: ViberExport) => void,
+  adjust?: (messages: ReturnType<typeof processForDisplay>) => void,
+) {
   const chat = loadExport(change);
   useMessageStore.getState().setExportData(chat);
   const conversation = chat.conversations.find((c) => c.id === conversationId)!;
@@ -66,6 +70,7 @@ async function renderBubbles(conversationId: string, change?: (data: ViberExport
     { ownerId: chat.ownerId, swapped: false, mediaFiles: chat.mediaFiles },
     conversation.reactions,
   );
+  adjust?.(messages);
   const isGroup = conversation.kind === "group" || conversation.kind === "community";
   renderInApp(
     <div>
@@ -159,6 +164,60 @@ describe("Viber messages on screen", () => {
     expect(reply.querySelector("[data-quote-author]")?.textContent).toBe("Alice Example");
     // A message that doesn't reply to anything has no arrow
     expect(bubble("101").querySelector("[data-reply-mark]")).toBeNull();
+  });
+
+  it("show a photo with a caption in one bubble, the time on the photo and no file name", async () => {
+    await renderBubbles(DIRECT, (data) => {
+      // The photo's file, so it shows as a photo (in the sample it isn't in the export)
+      data.chats.find((c) => c.id === 10)!.messages.find((m) => m.id === 104)!.media!.path =
+        "media/stickers/00040103.png";
+    });
+    await waitFor(() => bubble("104").querySelector("img") !== null, "the photo");
+    const photo = bubble("104").querySelector<HTMLElement>("[data-viber-media-bubble]")!;
+    expect(photo.querySelector("img")).not.toBeNull();
+    expect(photo.querySelector("[data-viber-caption]")?.textContent).toBe("Look at this");
+    // The time is drawn on the photo, before the caption
+    const time = photo.querySelector("[data-bubble-time]")!;
+    expect(time.hasAttribute("data-on-photo")).toBe(true);
+    expect(time.compareDocumentPosition(photo.querySelector("[data-viber-caption]")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(photo.textContent).not.toContain(".png");
+  });
+
+  it("open the list of edits on a photo with a caption without opening the photo", async () => {
+    await renderBubbles(
+      DIRECT,
+      (data) => {
+        data.chats.find((c) => c.id === 10)!.messages.find((m) => m.id === 104)!.media!.path =
+          "media/stickers/00040103.png";
+      },
+      (messages) => {
+        const photo = messages.find((m) => m.id === "104")!;
+        photo.edited = true;
+        photo.edits = [
+          { timestamp: photo.timestamp, text: "Look at tihs" },
+          { timestamp: photo.timestamp, text: "Look at this" },
+        ];
+      },
+    );
+    await waitFor(() => bubble("104").querySelector("img") !== null, "the photo");
+    // The viewer is a dialog; so is the list of edits, which isn't it
+    const viewer = () => document.querySelector('[role="dialog"]:not([data-edit-history])');
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 100));
+
+    const edited = bubble("104").querySelector<HTMLElement>("[data-on-photo] [data-edited]")!;
+    expect(edited.tagName).toBe("BUTTON");
+    edited.click();
+    await waitFor(() => document.querySelector("[data-edit-history]") !== null, "the list of edits");
+    await settle();
+    expect(viewer()).toBeNull();
+    // A click in the list, which is in a portal, doesn't reach the photo either
+    document.querySelector<HTMLElement>("[data-edit-history] [data-edit-version]")!.click();
+    await settle();
+    expect(viewer()).toBeNull();
+
+    // The photo itself still opens
+    bubble("104").querySelector<HTMLElement>("[data-viber-media-bubble] img")!.click();
+    await waitFor(() => viewer() !== null, "the viewer");
   });
 
   it("show a sticker with no heart, as it has no bubble", async () => {

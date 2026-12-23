@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { deflateSync } from "node:zlib";
 import { pathToFileURL } from "node:url";
 import { expect, test, type BrowserContext, type Page, type TestInfo } from "@playwright/test";
 import { CHATLENS_E2E_BASE_URL } from "../playwright.config";
@@ -36,6 +37,41 @@ const wav = () => {
   header.write("data", 36);
   header.writeUInt32LE(samples, 40);
   return Buffer.concat([header, Buffer.alloc(samples, 128)]);
+};
+/** A real PNG of one grey, of the given size: a photo with a size, and no content. */
+const greyPng = (width: number, height: number) => {
+  const crcTable = Array.from({ length: 256 }, (_, n) => {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    return c >>> 0;
+  });
+  const crc = (bytes: Buffer) => {
+    let c = 0xffffffff;
+    for (const byte of bytes) c = crcTable[(c ^ byte) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  };
+  const chunk = (type: string, body: Buffer) => {
+    const length = Buffer.alloc(4);
+    length.writeUInt32BE(body.length);
+    const typed = Buffer.concat([Buffer.from(type, "ascii"), body]);
+    const sum = Buffer.alloc(4);
+    sum.writeUInt32BE(crc(typed));
+    return Buffer.concat([length, typed, sum]);
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header[8] = 8; // 8 bits a sample
+  header[9] = 0; // greyscale
+  // Each row: filter 0, then one byte a pixel
+  const rows = Buffer.alloc((width + 1) * height, 0xee);
+  for (let y = 0; y < height; y++) rows[y * (width + 1)] = 0;
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk("IHDR", header),
+    chunk("IDAT", deflateSync(rows)),
+    chunk("IEND", Buffer.alloc(0)),
+  ]);
 };
 const PDF_BYTES = Buffer.from("%PDF-1.4\n% synthetic attachment, no real content\n%%EOF\n");
 
@@ -128,6 +164,21 @@ test("opens a Viber export folder and shows its chats and every kind of message"
   await expect(photo).toBeVisible();
   await expect.poll(() => photo.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
   await expect(message(page, "104")).toContainText("Look at this");
+  // In one white bubble with its caption, as Viber shows it: the time on the photo, no
+  // file name, and everything inside the bubble
+  const photoBubble = message(page, "104").locator("[data-viber-media-bubble]");
+  await expect(photoBubble).toHaveCSS("background-color", "rgb(255, 255, 255)");
+  await expect(photoBubble).toContainText("Look at this");
+  await expect(photoBubble.locator("[data-bubble-time][data-on-photo]")).toBeVisible();
+  await expect(photoBubble).not.toContainText("photo1");
+  const inside = await photoBubble.evaluate((bubble) => {
+    const box = bubble.getBoundingClientRect();
+    return [...bubble.querySelectorAll("img, [data-viber-caption], [data-bubble-time]")].every((part) => {
+      const rect = part.getBoundingClientRect();
+      return rect.top >= box.top && rect.left >= box.left && rect.right <= box.right && rect.bottom <= box.bottom;
+    });
+  });
+  expect(inside).toBe(true);
 
   // A voice message plays from the export; a file downloads under its own name
   await open(page, DIRECT, "106");
@@ -218,3 +269,56 @@ test("a report link to a Viber message copies the export, media included, once a
   await expect(linkedMessage(reportTab, "106").locator("[data-voice-player] audio")).toHaveAttribute("src", /^blob:/);
   expect(context.pages()).toHaveLength(3);
 });
+
+for (const width of [1400, 320]) {
+  test(`a photo with a long caption is one bubble as wide as the photo, in a ${width}px window`, async ({
+    page,
+  }, testInfo) => {
+    // A 240 x 320 picture, and a caption far longer than one line of it
+    const data = structuredClone(sample);
+    const photoMessage = data.chats[0].messages.find((m) => m.id === 104)!;
+    const PICTURE = "media/Alice Example/2023-11-14_104_page.png";
+    photoMessage.media!.path = PICTURE;
+    photoMessage.caption =
+      "This is the page that was copied out again, with the guidance under it for writing the words properly in the notebook.";
+    const folder = testInfo.outputPath("export");
+    await mkdir(join(folder, "media", "Alice Example"), { recursive: true });
+    await writeFile(join(folder, "viber_export.json"), JSON.stringify(data));
+    await writeFile(join(folder, PICTURE), greyPng(240, 320));
+
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(CHATLENS_E2E_BASE_URL);
+    await uploadFolder(page, folder);
+    await open(page, DIRECT, "104");
+    const bubble = message(page, "104").locator("[data-viber-media-bubble]");
+    const img = bubble.locator("img");
+    await expect.poll(() => img.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBe(240);
+
+    const layout = await bubble.evaluate((element) => {
+      const rect = (el: Element | null) => el!.getBoundingClientRect();
+      const box = rect(element);
+      const picture = rect(element.querySelector("img"));
+      const time = rect(element.querySelector("[data-bubble-time]"));
+      const caption = rect(element.querySelector("[data-viber-caption] p"));
+      return {
+        bubbleWidth: box.width,
+        pictureWidth: picture.width,
+        // The picture reaches the bubble's top and sides (inside its 1px border)
+        flush: picture.top - box.top <= 1.5 && picture.left - box.left <= 1.5 && box.right - picture.right <= 1.5,
+        // The time is on the picture, at its bottom right
+        timeOnPicture: time.bottom <= picture.bottom && time.right <= picture.right && time.top >= picture.top,
+        // The caption is under the picture, inside the bubble, and over several lines
+        captionUnder: caption.top >= picture.bottom && caption.right <= box.right && caption.bottom <= box.bottom,
+        captionLines: Math.round(caption.height / 24),
+        fitsWindow: document.documentElement.scrollWidth <= window.innerWidth,
+      };
+    });
+    // As wide as the picture, or as the pane allows in a narrow window: the caption
+    // doesn't widen the bubble
+    expect(layout.bubbleWidth).toBeLessThanOrEqual(242 + 0.5);
+    expect(Math.abs(layout.bubbleWidth - 2 - layout.pictureWidth)).toBeLessThan(1);
+    expect(layout).toMatchObject({ flush: true, timeOnPicture: true, captionUnder: true, fitsWindow: true });
+    expect(layout.captionLines).toBeGreaterThan(2);
+    await bubble.screenshot({ path: testInfo.outputPath(`viber-photo-caption-${width}.png`) });
+  });
+}

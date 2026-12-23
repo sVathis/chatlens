@@ -24,9 +24,23 @@ interface MediaMessageProps {
   isOwner: boolean;
   /** A sticker: shown without a bubble behind it. */
   sticker?: boolean;
+  /**
+   * The picture fills the top of a bubble the caller draws, edge to edge, with no frame
+   * and no file name under it (Viber's photo with a caption).
+   */
+  flush?: boolean;
+  /** Drawn over the picture, at its bottom right (the time, in Viber). */
+  overlay?: React.ReactNode;
 }
 
-export function MediaMessage({ mediaId, messageId, isOwner, sticker = false }: MediaMessageProps) {
+export function MediaMessage({
+  mediaId,
+  messageId,
+  isOwner,
+  sticker = false,
+  flush = false,
+  overlay,
+}: MediaMessageProps) {
   const mediaFiles = useMediaFiles();
   const { media } = useSource();
   const look = useLook();
@@ -168,8 +182,60 @@ export function MediaMessage({ mediaId, messageId, isOwner, sticker = false }: M
     width: "auto",
   } as const;
 
+  // Edge to edge in the caller's bubble: no padding, corners or colour of its own; the
+  // picture is as wide as the bubble lets it be, and centred when it is narrower. The
+  // frame is tall enough for the overlay, which a very small picture alone isn't.
+  const framePadding = sticker || flush ? 0 : 4;
+  const frameBg = flush ? "transparent" : bubbleBg;
+  const frameStyle = flush
+    ? ({
+        ...MEDIA_PAPER_STYLE,
+        display: "block",
+        width: "100%",
+        maxWidth: "100%",
+        position: "relative",
+        minHeight: overlay ? 60 : undefined,
+      } as const)
+    : MEDIA_PAPER_STYLE;
+  const imageStyle = flush
+    ? ({ ...MEDIA_IMAGE_STYLE, maxWidth: "100%", borderRadius: 0, margin: "0 auto" } as const)
+    : MEDIA_IMAGE_STYLE;
+  // A click on the overlay (Viber's "Edited" button, and the list of edits it opens, whose
+  // events reach here through its portal) is its own: it doesn't open the viewer too
+  const overlayBox = overlay ? (
+    <Box
+      pos="absolute"
+      right={8}
+      bottom={8}
+      left={8}
+      ta="right"
+      style={{ pointerEvents: "none" }}
+      onClick={(event) => event.stopPropagation()}
+    >
+      {overlay}
+    </Box>
+  ) : null;
+  const filename =
+    !flush && metadata?.filename ? (
+      <Text size="xs" c="dimmed" mt={4} style={FILENAME_TEXT_STYLE}>
+        {metadata.filename}
+      </Text>
+    ) : null;
+  // With no picture to draw it on (loading, missing, not a picture), the overlay goes under
+  const withOverlayBelow = (node: React.ReactNode) =>
+    overlay ? (
+      <>
+        {node}
+        <Box ta="right" px={8} pb={8}>
+          {overlay}
+        </Box>
+      </>
+    ) : (
+      node
+    );
+
   if (isLoading) {
-    return (
+    return withOverlayBelow(
       <Paper
         px="md"
         py="sm"
@@ -185,7 +251,7 @@ export function MediaMessage({ mediaId, messageId, isOwner, sticker = false }: M
   }
 
   if (error || !mediaUrl) {
-    return (
+    return withOverlayBelow(
       <Paper
         px="md"
         py="sm"
@@ -229,10 +295,10 @@ export function MediaMessage({ mediaId, messageId, isOwner, sticker = false }: M
     <>
       <Box display="contents">
         <Paper
-          p={sticker ? 0 : 4}
-          radius="lg"
-          bg={bubbleBg}
-          style={MEDIA_PAPER_STYLE}
+          p={framePadding}
+          radius={flush ? 0 : "lg"}
+          bg={frameBg}
+          style={frameStyle}
           onClick={handleOpenViewer}
         >
           <img
@@ -240,14 +306,11 @@ export function MediaMessage({ mediaId, messageId, isOwner, sticker = false }: M
             alt={alt}
             onLoad={onLoad}
             onError={onError}
-            style={MEDIA_IMAGE_STYLE}
+            style={imageStyle}
           />
+          {overlayBox}
         </Paper>
-        {metadata?.filename && (
-          <Text size="xs" c="dimmed" mt={4} style={FILENAME_TEXT_STYLE}>
-            {metadata.filename}
-          </Text>
-        )}
+        {filename}
       </Box>
       {renderMediaViewer()}
     </>
@@ -291,13 +354,19 @@ export function MediaMessage({ mediaId, messageId, isOwner, sticker = false }: M
       <>
         <Box display="contents">
           <Paper
-            p={sticker ? 0 : 4}
-            radius="lg"
-            bg={bubbleBg}
-            style={{ ...MEDIA_PAPER_STYLE, position: "relative" }}
+            p={framePadding}
+            radius={flush ? 0 : "lg"}
+            bg={frameBg}
+            style={{ ...frameStyle, position: "relative" }}
             onClick={handleOpenViewer}
           >
-            <Box style={{ position: "relative", display: "inline-block" }}>
+            <Box
+              style={{
+                position: "relative",
+                display: flush ? "block" : "inline-block",
+                ...(flush ? { width: "fit-content", maxWidth: "100%", margin: "0 auto" } : {}),
+              }}
+            >
               {thumbnailUrl ? (
                 <img
                   src={thumbnailUrl}
@@ -314,7 +383,7 @@ export function MediaMessage({ mediaId, messageId, isOwner, sticker = false }: M
                       mediaType,
                     });
                   }}
-                  style={MEDIA_IMAGE_STYLE}
+                  style={imageStyle}
                 />
               ) : (
                 // No still image in the export (Viber's): the first frame of the video itself
@@ -323,26 +392,23 @@ export function MediaMessage({ mediaId, messageId, isOwner, sticker = false }: M
                   preload="metadata"
                   muted
                   aria-label={metadata?.filename || "Shared video"}
-                  style={MEDIA_IMAGE_STYLE}
+                  style={imageStyle}
                 />
               )}
               <Box style={playButtonStyle}>
                 <IconPlayerPlayFilled size={PLAY_ICON_SIZE} color="white" />
               </Box>
             </Box>
+            {overlayBox}
           </Paper>
-          {metadata?.filename && (
-          <Text size="xs" c="dimmed" mt={4} style={FILENAME_TEXT_STYLE}>
-            {metadata.filename}
-          </Text>
-        )}
+          {filename}
         </Box>
         {renderMediaViewer()}
       </>
     );
   }
 
-  return (
+  return withOverlayBelow(
     <Paper
       px="md"
       py="sm"

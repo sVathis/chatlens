@@ -97,21 +97,40 @@ function BubbleTime({
   edited,
   edits,
   reply,
+  onPhoto = false,
 }: {
   timestamp: string;
   edited?: boolean;
   edits?: ProcessedMessage["edits"];
   reply?: boolean;
+  /**
+   * On the bottom right of a photo, as Viber puts it: white, on a dark chip so it can be
+   * read on a light photo too (Viber's shadow alone is lost on a white page).
+   */
+  onPhoto?: boolean;
 }) {
   return (
     <Text
       fz={13}
-      mt={4}
+      mt={onPhoto ? 0 : 4}
       ta="right"
       data-bubble-time
+      {...(onPhoto ? { "data-on-photo": true } : {})}
       title={formatViberFullTime(timestamp)}
       // Wraps between "Edited", the date and the time in a bubble too narrow for one line
-      style={{ lineHeight: "18px", color: VIBER_META_COLOR }}
+      style={
+        onPhoto
+          ? {
+              display: "inline-block",
+              lineHeight: "18px",
+              color: "#ffffff",
+              background: "rgba(0, 0, 0, 0.5)",
+              borderRadius: 10,
+              padding: "1px 8px",
+              pointerEvents: "auto",
+            }
+          : { lineHeight: "18px", color: VIBER_META_COLOR }
+      }
     >
       {edits?.length ? (
         <>
@@ -443,14 +462,73 @@ export function ViberMessageBubble({
     />
   );
 
+  // A bubble as Viber draws one: white for other people, light blue for the owner
+  const bubbleStyle = {
+    maxWidth: "100%",
+    width: "fit-content",
+    minWidth: 0,
+    position: "relative",
+    color: isOwner ? look.ownText : look.otherText,
+    borderRadius: look.bubbleRadius,
+    border: isOwner ? "1px solid transparent" : "1px solid light-dark(#ebeaeb, #34343a)",
+    ...(isHighlighted ? { outline: `2px solid ${look.accent}`, outlineOffset: "2px" } : {}),
+  } as const;
+
   let content: React.ReactNode;
-  if (message.type === "media" && message.mediaUrl) {
+  const mediaUrl = isMedia ? message.mediaUrl : undefined;
+  if (mediaUrl && !isSticker && (caption || quote || message.forwarded)) {
+    // A photo or video with words of its own goes in a bubble, as Viber shows it: the
+    // picture fills its top edge to edge with the time on it, and the words under it
+    // wrap at its width (viber-media-fit in messageLooks.css). A bubble is at least
+    // 200px wide, so the words of a small picture aren't squeezed into a column.
+    content = (
+      <Paper
+        p={0}
+        data-viber-media
+        data-viber-media-bubble
+        bg={isOwner ? look.ownBubble : look.otherBubble}
+        style={{
+          ...bubbleStyle,
+          minWidth: 200,
+          maxWidth: "min(400px, 100%)",
+          overflow: "hidden",
+        }}
+      >
+        {(message.forwarded || quote) && (
+          <Box className="viber-media-fit" px={12} pt={8} pb={8}>
+            {message.forwarded && <ForwardedNote />}
+            {quote}
+          </Box>
+        )}
+        <MediaMessage
+          mediaId={mediaUrl}
+          messageId={message.id}
+          isOwner={isOwner}
+          flush
+          overlay={
+            <BubbleTime
+              timestamp={message.timestamp}
+              edited={message.edited}
+              edits={message.edits}
+              reply={!!message.quote}
+              onPhoto
+            />
+          }
+        />
+        {caption && (
+          <Box className="viber-media-fit" px={12} pt={4} pb={10} data-viber-caption>
+            {caption}
+          </Box>
+        )}
+      </Paper>
+    );
+  } else if (mediaUrl) {
     content = (
       <Box pos="relative" maw="100%" data-viber-media>
         {message.forwarded && <ForwardedNote />}
         {quote && <Box maw={400}>{quote}</Box>}
         <MediaMessage
-          mediaId={message.mediaUrl}
+          mediaId={mediaUrl}
           messageId={message.id}
           isOwner={isOwner}
           sticker={isSticker}
@@ -467,18 +545,7 @@ export function ViberMessageBubble({
         pb={8}
         data-viber-bubble
         bg={isOwner ? look.ownBubble : look.otherBubble}
-        style={{
-          maxWidth: "100%",
-          width: "fit-content",
-          minWidth: 0,
-          position: "relative",
-          color: isOwner ? look.ownText : look.otherText,
-          borderRadius: look.bubbleRadius,
-          border: isOwner ? "1px solid transparent" : "1px solid light-dark(#ebeaeb, #34343a)",
-          ...(isHighlighted
-            ? { outline: `2px solid ${look.accent}`, outlineOffset: "2px" }
-            : {}),
-        }}
+        style={bubbleStyle}
       >
         {message.forwarded && <ForwardedNote />}
         {quote}
