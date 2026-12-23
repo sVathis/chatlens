@@ -41,6 +41,15 @@
   flex-shrink: 0;
 }
 
+/* A Viber photo or video with a caption, a quote or a forwarded note, in a bubble: the
+   words take the picture's width and wrap in it, and don't widen the bubble themselves
+   (a width of 0 adds nothing to the bubble's width; min-width then fills what it has) */
+.viber-media-fit {
+  width: 0;
+  min-width: 100%;
+  box-sizing: border-box;
+}
+
 /* The two halves of "24 May 2023, 12:48:05 PM": a line may break between them only */
 .date-time-part {
   white-space: nowrap;

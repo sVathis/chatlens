@@ -240,9 +240,11 @@ describe("a Viber direct chat", () => {
     expect(bubble("108").querySelector("[data-viber-bubble]")).toBeNull();
     // Nothing is painted behind the picture
     expect(sticker.parentElement!.getAttribute("style")).toContain("transparent");
-    // The photo (104) is not made transparent
+    // The photo (104), which has a caption, is in a bubble painted like a text message's
     const photo = bubble("104").querySelector("img")!;
-    expect(photo.parentElement!.getAttribute("style")).not.toContain("transparent");
+    const photoBubble = photo.closest<HTMLElement>("[data-viber-media-bubble]")!;
+    expect(photoBubble).not.toBeNull();
+    expect(photoBubble.getAttribute("style")).not.toContain("transparent");
   });
 
   it("plays a voice message with its own button, and shows the length from the export", async () => {

@@ -161,6 +161,23 @@ describe("Viber messages on screen", () => {
     expect(bubble("101").querySelector("[data-reply-mark]")).toBeNull();
   });
 
+  it("show a photo with a caption in one bubble, the time on the photo and no file name", async () => {
+    await renderBubbles(DIRECT, (data) => {
+      // The photo's file, so it shows as a photo (in the sample it isn't in the export)
+      data.chats.find((c) => c.id === 10)!.messages.find((m) => m.id === 104)!.media!.path =
+        "media/stickers/00040103.png";
+    });
+    await waitFor(() => bubble("104").querySelector("img") !== null, "the photo");
+    const photo = bubble("104").querySelector<HTMLElement>("[data-viber-media-bubble]")!;
+    expect(photo.querySelector("img")).not.toBeNull();
+    expect(photo.querySelector("[data-viber-caption]")?.textContent).toBe("Look at this");
+    // The time is drawn on the photo, before the caption
+    const time = photo.querySelector("[data-bubble-time]")!;
+    expect(time.hasAttribute("data-on-photo")).toBe(true);
+    expect(time.compareDocumentPosition(photo.querySelector("[data-viber-caption]")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(photo.textContent).not.toContain(".png");
+  });
+
   it("show a sticker with no heart, as it has no bubble", async () => {
     await renderBubbles(DIRECT);
     await waitFor(() => bubble("108").querySelector("img") !== null, "the sticker");
