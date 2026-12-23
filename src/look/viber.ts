@@ -8,11 +8,14 @@ export const VIBER_META_COLOR = "light-dark(#5f6570, #b4b9c0)";
 export const VIBER_QUOTE_OWN = "light-dark(#cce3f9, #335d87)";
 export const VIBER_QUOTE_OTHER = "light-dark(#f0eff4, #3a3a40)";
 /**
- * A call: Viber's grey pill with white text, darkened from Viber's #bebdbd (1.9:1 with
- * white) to the same grey at 4.6:1, so the text can be read.
+ * A call: Viber's own grey bubble and darker badge, and its red ones for a missed call,
+ * with white text. The light colours are measured from Viber for desktop, so a call looks
+ * here as it does there, low contrast of white on its grey included.
  */
-export const VIBER_CALL_PILL = "light-dark(#757477, #3a3a40)";
-export const VIBER_CALL_ICON = "light-dark(#5a595c, #55555c)";
+export const VIBER_CALL_PILL = "light-dark(#bebdbd, #3a3a40)";
+export const VIBER_CALL_ICON = "light-dark(#7e7e7e, #55555c)";
+export const VIBER_MISSED_CALL_PILL = "light-dark(#f38c91, #7d343a)";
+export const VIBER_MISSED_CALL_ICON = "light-dark(#e32d42, #c42a3c)";
 
 /**
  * The icons in the chat header: Viber's dark grey outlines, and its purple for the (i).
@@ -31,6 +34,7 @@ const TIME = new Intl.DateTimeFormat("en-US", {
   second: "2-digit",
   hour12: true,
 });
+const CLOCK = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", hour12: true });
 const FULL = new Intl.DateTimeFormat("en-GB", {
   weekday: "long",
   day: "numeric",
@@ -52,6 +56,15 @@ const DAY = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long", ye
 export function formatViberDateTime(timestamp: string): string {
   const date = new Date(timestamp);
   return Number.isNaN(date.getTime()) ? "" : `${DAY.format(date)}, ${TIME.format(date)}`;
+}
+
+/**
+ * The time in a call bubble, as Viber writes it: "9:53 PM". The day is in the pill above,
+ * and the full date and time, to the second, in the bubble's tooltip.
+ */
+export function formatViberClock(timestamp: string): string {
+  const date = new Date(timestamp);
+  return Number.isNaN(date.getTime()) ? "" : CLOCK.format(date);
 }
 
 /** A message's full date and time, to the second, for its tooltip. */

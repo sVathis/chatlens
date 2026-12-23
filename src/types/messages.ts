@@ -51,7 +51,7 @@ export interface ProcessedMessage {
    * What the source knows about a call beyond its text. With `sided`, `isOwner` says
    * whose side of the chat the call belongs on; without it the source doesn't know.
    */
-  call?: { direction?: "incoming" | "outgoing"; video?: boolean; sided?: boolean };
+  call?: { direction?: "incoming" | "outgoing"; video?: boolean; missed?: boolean; sided?: boolean };
   /** A sticker: its image is shown without a bubble around it. */
   sticker?: boolean;
 }

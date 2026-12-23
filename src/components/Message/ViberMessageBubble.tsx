@@ -1,11 +1,8 @@
 import { Box, Paper, Popover, Stack, Text } from "@mantine/core";
 import {
   IconArrowBackUp,
-  IconArrowDownLeft,
-  IconArrowUpRight,
   IconHeart,
-  IconPhone,
-  IconVideo,
+  IconPhoneFilled,
 } from "@tabler/icons-react";
 import { useState } from "react";
 import { avatarColor } from "../../look/avatar";
@@ -13,6 +10,9 @@ import { viberLook as look } from "../../look";
 import {
   VIBER_CALL_ICON,
   VIBER_CALL_PILL,
+  VIBER_MISSED_CALL_ICON,
+  VIBER_MISSED_CALL_PILL,
+  formatViberClock,
   VIBER_FONT,
   VIBER_META_COLOR,
   formatViberDateTime,
@@ -210,12 +210,22 @@ function CenterPill({
   );
 }
 
+/** Viber's camera for a video call: filled, like its phone. Tabler 3.17 has only the outline. */
+function CameraFilled({ size }: { size: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden data-call-icon="video">
+      <rect x="2" y="6" width="13" height="12" rx="3" />
+      <path d="M16.5 10.6l4.2-2.6a.85.85 0 0 1 1.3.72v6.56a.85.85 0 0 1-1.3.72l-4.2-2.6z" />
+    </svg>
+  );
+}
+
 /**
- * A call, as Viber shows one: a grey bubble with the call on the first line, an arrow for
- * its direction and the time on the second, and a round phone or camera icon at the
- * right. It has no heart: Viber gives calls none. It sits on the side the export puts it,
- * and in the middle when the export doesn't say (ViberPC-Export records no direction,
- * length or video yet, so its calls say only who they were with).
+ * A call, drawn to match Viber for desktop: a grey bubble (red for a missed call) with
+ * the call on the first line, an arrow for its direction and the time on the second, and
+ * a round phone or camera badge at the right. It has no heart: Viber gives calls none.
+ * Viber puts calls in the middle of the chat, and so does this unless the export names a
+ * side.
  */
 function CallPill({
   html,
@@ -233,13 +243,7 @@ function CallPill({
   reactions?: Reaction[];
 }) {
   const side = call?.sided ? (isOwner ? "end" : "start") : "center";
-  const Arrow =
-    call?.direction === "incoming"
-      ? IconArrowDownLeft
-      : call?.direction === "outgoing"
-        ? IconArrowUpRight
-        : null;
-  const Icon = call?.video ? IconVideo : IconPhone;
+  const missed = call?.missed === true;
   return (
     <Box
       ta={side === "center" ? "center" : side === "end" ? "right" : "left"}
@@ -252,34 +256,46 @@ function CallPill({
         display="inline-flex"
         {...(side === "center" ? { "data-center-pill": true } : { "data-call-side": side })}
         data-viber-call
+        {...(missed ? { "data-call-missed": true } : {})}
         title={formatViberFullTime(timestamp)}
         style={{
           alignItems: "center",
           gap: 16,
           maxWidth: "80%",
-          padding: "10px 14px 10px 20px",
-          borderRadius: 14,
-          background: VIBER_CALL_PILL,
+          padding: "13px 15px 13px 20px",
+          borderRadius: 12,
+          background: missed ? VIBER_MISSED_CALL_PILL : VIBER_CALL_PILL,
           color: "#ffffff",
           textAlign: "left",
         }}
       >
         <Box style={{ minWidth: 0 }}>
           <Text fz={16} lh="22px" c="#ffffff" dangerouslySetInnerHTML={{ __html: html }} />
-          <Text fz={13} lh="18px" c="#ffffff">
-            {Arrow && (
-              <Arrow
-                size={15}
-                stroke={1.8}
+          <Text fz={13} lh="18px" c="#ffffff" style={{ whiteSpace: "nowrap" }}>
+            {call?.direction && (
+              // Viber's thin arrow: down and left for a call that came in, turned round for one made
+              <svg
+                width={13}
+                height={13}
+                viewBox="0 0 13 13"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth={1.3}
+                strokeLinecap="round"
+                strokeLinejoin="round"
                 role="img"
-                aria-label={call?.direction === "incoming" ? "Incoming" : "Outgoing"}
-                data-call-direction={call?.direction}
-                style={{ verticalAlign: "-3px", marginRight: 6 }}
-              />
+                aria-label={call.direction === "incoming" ? "Incoming" : "Outgoing"}
+                data-call-direction={call.direction}
+                style={{
+                  verticalAlign: "-2px",
+                  marginRight: 9,
+                  transform: call.direction === "outgoing" ? "rotate(180deg)" : undefined,
+                }}
+              >
+                <path d="M11.5 1.5L1.5 11.5M1.5 4.5v7h7" />
+              </svg>
             )}
-            <span data-call-time>
-              <DateTimeText text={formatViberDateTime(timestamp)} />
-            </span>
+            <span data-call-time>{formatViberClock(timestamp)}</span>
           </Text>
         </Box>
         <Box
@@ -289,13 +305,14 @@ function CallPill({
             height: 34,
             flexShrink: 0,
             borderRadius: "50%",
-            background: VIBER_CALL_ICON,
+            background: missed ? VIBER_MISSED_CALL_ICON : VIBER_CALL_ICON,
+            color: "#ffffff",
             display: "flex",
             alignItems: "center",
             justifyContent: "center",
           }}
         >
-          <Icon size={18} color="#ffffff" data-call-icon={call?.video ? "video" : "phone"} />
+          {call?.video ? <CameraFilled size={20} /> : <IconPhoneFilled size={18} data-call-icon="phone" />}
         </Box>
         {/* On the owner's side the bubble ends at the edge of the chat: the link goes before it */}
         {copyLink(side === "end" ? "start" : "end")}

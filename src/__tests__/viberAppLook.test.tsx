@@ -168,12 +168,38 @@ describe("Viber messages on screen", () => {
     expect(bubble("108").querySelector("[data-viber-heart]")).toBeNull();
   });
 
-  it("show a call as Viber's grey pill, with its time and a phone icon", async () => {
+  it("show a call as Viber's grey bubble, with the time alone as Viber writes it and a phone icon", async () => {
     await renderBubbles(DIRECT);
     const call = document.querySelector<HTMLElement>("[data-viber-call]")!;
     expect(call.textContent).toContain("Call");
-    expect(call.querySelector("[data-call-time]")?.textContent).toMatch(/^\d{1,2} [A-Z][a-z]+ \d{4}, \d{1,2}:\d\d:\d\d [AP]M$/);
+    expect(call.querySelector("[data-call-time]")?.textContent).toMatch(/^\d{1,2}:\d\d [AP]M$/);
+    // The date and the seconds are still there, on hover
+    expect(call.getAttribute("title")).toMatch(/day, .*\d{4}.*:\d\d:\d\d/);
     expect(call.querySelector("svg")).not.toBeNull();
+    expect(call.hasAttribute("data-call-missed")).toBe(false);
+  });
+
+  it("mark a missed call, which Viber shows in red, and no other call", async () => {
+    await renderBubbles(DIRECT, (data) => {
+      Object.assign(data.chats.find((c) => c.id === 10)!.messages.find((m) => m.id === 113)!, {
+        call: { missed: true, incoming: true, video: true },
+      });
+    });
+    const missed = bubble("113").querySelector<HTMLElement>("[data-viber-call]")!;
+    expect(missed.textContent).toContain("Missed video call");
+    // The colours themselves are checked in a browser (e2e/viberLook.spec.ts)
+    expect(missed.hasAttribute("data-call-missed")).toBe(true);
+  });
+
+  it("show how long a call lasted in brackets after it, as Viber does", async () => {
+    await renderBubbles(DIRECT, (data) => {
+      Object.assign(data.chats.find((c) => c.id === 10)!.messages.find((m) => m.id === 113)!, {
+        call: { incoming: true, video: true, durationMs: 29000 },
+      });
+    });
+    const call = bubble("113").querySelector<HTMLElement>("[data-viber-call]")!;
+    expect(call.textContent!.replace(/\s+/g, " ")).toContain("Incoming video call (0:29)");
+    expect(call.hasAttribute("data-call-missed")).toBe(false);
   });
 
   it("show a call the export says nothing about in the middle, with a phone and no arrow", async () => {
@@ -205,7 +231,7 @@ describe("Viber messages on screen", () => {
     // The arrow is before the time, on the line under the text
     const time = call.querySelector("[data-call-time]")!;
     expect(arrow.compareDocumentPosition(time) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(time.textContent).toMatch(/^\d{1,2} [A-Z][a-z]+ \d{4}, \d{1,2}:\d\d:\d\d [AP]M$/);
+    expect(time.textContent).toMatch(/^\d{1,2}:\d\d [AP]M$/);
     expect(call.querySelector("[data-call-icon]")?.getAttribute("data-call-icon")).toBe("video");
     // A call entry, not a message: no bubble of text and no heart
     expect(row.querySelector("[data-viber-heart]")).toBeNull();
