@@ -200,8 +200,18 @@ export function MediaMessage({
   const imageStyle = flush
     ? ({ ...MEDIA_IMAGE_STYLE, maxWidth: "100%", borderRadius: 0, margin: "0 auto" } as const)
     : MEDIA_IMAGE_STYLE;
+  // A click on the overlay (Viber's "Edited" button, and the list of edits it opens, whose
+  // events reach here through its portal) is its own: it doesn't open the viewer too
   const overlayBox = overlay ? (
-    <Box pos="absolute" right={8} bottom={8} left={8} ta="right" style={{ pointerEvents: "none" }}>
+    <Box
+      pos="absolute"
+      right={8}
+      bottom={8}
+      left={8}
+      ta="right"
+      style={{ pointerEvents: "none" }}
+      onClick={(event) => event.stopPropagation()}
+    >
       {overlay}
     </Box>
   ) : null;
