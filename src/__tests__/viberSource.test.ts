@@ -489,9 +489,19 @@ describe("showing Viber messages", () => {
       expect(call.from).toBe("viber:2");
     });
 
+    it("is marked missed, for Viber's red, only when the owner missed it", () => {
+      expect(withCall({ call: { missed: true, incoming: true } }).call).toMatchObject({ missed: true });
+      // Missed here but answered on another device: Viber says so, in grey
+      expect(withCall({ call: { missed: true, answeredElsewhere: true, incoming: true } }).call?.missed).toBeUndefined();
+      // A call the owner made that nobody answered says "No answer", and isn't one they missed
+      const noAnswer = withCall({ call: { missed: true, incoming: false } });
+      expect(noAnswer.content).toContain("No answer");
+      expect(noAnswer.call?.missed).toBeUndefined();
+    });
+
     it("is incoming or outgoing when the export says who rang, with its length", () => {
       expect(withCall({ outgoing: false, call: { incoming: true, durationMs: 65000 } })).toMatchObject({
-        content: '<abbr title="Call with: Alice Example">Incoming call</abbr>' + " · 1:05",
+        content: '<abbr title="Call with: Alice Example">Incoming call</abbr>' + "&nbsp; (1:05)",
         isOwner: false,
         call: { direction: "incoming", sided: true },
       });
@@ -524,7 +534,7 @@ describe("showing Viber messages", () => {
       const missed = withCall({ call: { missed: true, incoming: true, durationMs: 65000 } });
       expect(missed.content).toBe('<abbr title="Call with: Alice Example">Missed call</abbr>');
       expect(withCall({ call: { missed: true, incoming: false, durationMs: 65000 } }).content).not.toContain("1:05");
-      expect(withCall({ call: { missed: false, incoming: true, durationMs: 65000 } }).content).toContain(" · 1:05");
+      expect(withCall({ call: { missed: false, incoming: true, durationMs: 65000 } }).content).toContain("&nbsp; (1:05)");
     });
 
     it("can be found by who it was with when Viber's words don't name them", () => {
@@ -546,7 +556,7 @@ describe("showing Viber messages", () => {
 
     it("stays in the middle, naming who it was with, when the export gives no direction", () => {
       const call = withCall({ call: { video: true, durationMs: 5000 } });
-      expect(call.content).toBe("Video call with Alice Example · 0:05");
+      expect(call.content).toBe("Video call with Alice Example\u00a0 (0:05)");
       expect(call.call).toEqual({ video: true });
       expect(withCall({ call: { incoming: false } }).call).toEqual({ direction: "outgoing" });
     });
@@ -673,7 +683,7 @@ describe("the previews in the conversation list", () => {
     const preview = (message: ViberMsg) => viberSource.preview([message], chat.ownerId);
     expect(preview({ ...call, call: { answeredElsewhere: true } })).toBe("\u{1F4DE} Answered on another device");
     expect(preview({ ...call, call: { outgoing: false, missed: true, durationMs: 65000 } })).toBe("\u{1F4DE} Missed call");
-    expect(preview({ ...call, call: { incoming: true, durationMs: 65000 } })).toBe("\u{1F4DE} Incoming call · 1:05");
+    expect(preview({ ...call, call: { incoming: true, durationMs: 65000 } })).toBe("\u{1F4DE} Incoming call (1:05)");
     expect(previewFor(DIRECT, "system")).toBe("Call or notice");
     expect(preview({ ...newestOf(DIRECT, "system")[0], text: "pinned\na message" })).toBe("pinned a message");
   });

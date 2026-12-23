@@ -137,10 +137,10 @@ test("shows a Viber chat like Viber for desktop, with a picture chosen for the c
   // The quoted message is in the chat: clicking the quote is how to get to it
   await expect(panel).toHaveAttribute("role", "button");
   await expect(panel).toHaveAttribute("data-quote-id", String(messages[3].id));
-  // The call: a grey pill with white text that can be read
+  // The call: Viber's grey, darkened so its white text can be read, with the time alone as Viber writes it
   const call = page.locator("[data-viber-call]");
   await expect(call).toContainText("Call with Alice Example");
-  await expect(call.locator("[data-call-time]")).toHaveText("24 May 2023, 8:37:00 PM");
+  await expect(call.locator("[data-call-time]")).toHaveText("8:37 PM");
   await expect(call).toHaveCSS("background-color", "rgb(117, 116, 119)");
   await page.screenshot({ path: testInfo.outputPath("viber-initials.png") });
 
@@ -238,18 +238,17 @@ for (const width of [320, 375, 768]) {
         // A long message keeps a bubble wide enough to read
         if (row.words > 100) expect(bubble.right - bubble.left).toBeGreaterThan(150);
       }
-      // The call's date and time fit in its pill: each unbreakable half, not only the
-      // line that holds them (which can fit while its text runs out of it)
+      // The call's time fits in its bubble
       const call = await page.locator("[data-viber-call]").evaluate((pill) => {
         const box = pill.getBoundingClientRect();
         const time = pill.querySelector("[data-call-time]")!;
-        const parts = [time, ...time.querySelectorAll(".date-time-part")].map((part) => {
-          const rect = part.getBoundingClientRect();
-          return rect.width > 0 && rect.left >= box.left && rect.right <= box.right;
-        });
-        return { inside: parts, text: time.textContent };
+        const rect = time.getBoundingClientRect();
+        return {
+          inside: rect.width > 0 && rect.left >= box.left && rect.right <= box.right,
+          text: time.textContent,
+        };
       });
-      expect(call).toEqual({ inside: [true, true, true], text: "24 September 2023, 8:37:00 PM" });
+      expect(call).toEqual({ inside: true, text: "8:37 PM" });
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
       await page.screenshot({ path: testInfo.outputPath(`viber-${chat.type}-${width}.png`) });
     }
@@ -328,6 +327,10 @@ test("a call is shown as Viber shows it when the export says what it was, and ne
       outgoing: true,
       call: { answeredElsewhere: true, incoming: true, video: true },
     },
+    // As ViberPC-Export writes calls: no side, so in the middle, as Viber shows them
+    { id: 5004, timestamp: at(23, 50), peerId: 2, kind: "call", call: { missed: true, incoming: true, video: true } },
+    { id: 5005, timestamp: at(23, 53), peerId: 2, kind: "call", call: { incoming: true, video: true, durationMs: 29000 } },
+    { id: 5006, timestamp: at(23, 56), peerId: 2, kind: "call", call: { answeredElsewhere: true, incoming: true, video: false } },
   ];
 
   for (const width of [1400, 320]) {
@@ -337,12 +340,22 @@ test("a call is shown as Viber shows it when the export says what it was, and ne
     const row = (id: number) => page.locator(`[data-message-id="${id}"]`);
     const answered = row(5003).locator("[data-viber-call]");
     await expect(answered).toContainText("Answered on another device");
-    await expect(answered.locator("[data-call-time]")).toHaveText("24 May 2023, 11:47:00 PM");
+    await expect(answered.locator("[data-call-time]")).toHaveText("11:47 PM");
     await expect(answered.locator("[data-call-direction]")).toHaveAttribute("data-call-direction", "incoming");
     await expect(answered.locator("[data-call-icon]")).toHaveAttribute("data-call-icon", "video");
-    await expect(answered).toHaveCSS("background-color", "rgb(117, 116, 119)");
     const missed = row(5002).locator("[data-viber-call]");
     await expect(missed).toContainText("Missed call");
+    // Viber's red for a missed call and its grey for any other, darkened to be read
+    await expect(missed).toHaveCSS("background-color", "rgb(198, 47, 61)");
+    await expect(answered).toHaveCSS("background-color", "rgb(117, 116, 119)");
+    // The badge is a darker grey, and red on a missed call
+    const badge = (id: number) => row(id).locator("[data-call-icon]").locator("xpath=..");
+    await expect(badge(5003)).toHaveCSS("background-color", "rgb(90, 89, 92)");
+    await expect(badge(5004)).toHaveCSS("background-color", "rgb(163, 32, 47)");
+    await expect(row(5004).locator("[data-viber-call]")).toHaveText(/Missed video call\s*11:50 PM/);
+    // A call that was answered says how long it lasted, in brackets as in Viber
+    await expect(row(5005).locator("[data-viber-call]")).toHaveText(/Incoming video call\s+\(0:29\)\s*11:53 PM/);
+    await expect(row(5006).locator("[data-call-icon]")).toHaveAttribute("data-call-icon", "phone");
     await expect(missed.locator("[data-call-icon]")).toHaveAttribute("data-call-icon", "phone");
     // A call has no heart; the one message has
     await expect(page.locator("[data-viber-heart]")).toHaveCount(1);

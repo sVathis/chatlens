@@ -67,7 +67,8 @@ function callLength(message: ViberMsg): string {
   return call?.durationMs && call.missed !== true ? formatDuration(call.durationMs) : "";
 }
 
-const withLength = (label: string, length: string) => (length ? `${label} · ${length}` : label);
+/** Viber writes the length after the call, in brackets: "Incoming video call (0:29)". */
+const withLength = (label: string, length: string, gap = " ") => (length ? `${label}${gap}(${length})` : label);
 
 /**
  * A call as content. Viber's words for a call don't name the other party, who is then in
@@ -79,7 +80,8 @@ function callHtml(message: ViberMsg): string {
   const shown = named
     ? escapeHtml(label)
     : `<abbr title="Call with: ${escapeHtml(message.peerName ?? "")}">${escapeHtml(label)}</abbr>`;
-  return withLength(shown, callLength(message));
+  // Viber leaves a wider gap before the length than one space
+  return withLength(shown, callLength(message), "\u00a0 ");
 }
 
 /** The content (HTML) of a message that has nothing to show but a note that it is missing. */
@@ -128,9 +130,14 @@ function processMessage(
       if (message.call) {
         const direction = callDirection(message);
         const sided = typeof message.call.outgoing === "boolean";
+        // Red only for a call the owner missed, the one callLabel calls "Missed call": not
+        // one answered on another device, nor one the owner made that wasn't answered
+        const missed =
+          message.call.missed === true && message.call.answeredElsewhere !== true && direction !== "outgoing";
         shown.call = {
           ...(direction ? { direction } : {}),
           ...(message.call.video === true ? { video: true } : {}),
+          ...(missed ? { missed: true } : {}),
           ...(sided ? { sided } : {}),
         };
         // The side Viber shows the call on, which a swapped view mirrors like any message
