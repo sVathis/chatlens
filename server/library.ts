@@ -13,6 +13,7 @@ import type {
   OpenedArchive,
 } from "../src/storage/types";
 import { openDatabase } from "./db";
+import { indexArchive } from "./search";
 
 /** The library on disk: the database, and the media folder beside it. */
 export interface Library {
@@ -389,6 +390,8 @@ export async function storeArchive(library: Library, input: ArchiveToStore): Pro
           conflicting: 0,
         });
       }
+      // What its messages say, for searching: part of the archive from the moment it appears
+      indexArchive(db, archiveId);
       db.query("UPDATE archives SET state = 'ready' WHERE id = ?").run(archiveId);
     })();
     return toSummary(row);

@@ -383,6 +383,32 @@ How it behaves:
 - Another browser sees a new or changed picture the next time it loads the page.
 - The GitHub Pages site, and `bun run dev` on its own, have no server and work exactly as before: pictures stay in the browser.
 
+#### Searching the library
+
+The server keeps a search index of what every message says, so messages can be found across conversations and archives, Skype and Viber alike. The viewer doesn't use it yet (its own search still reads the open conversation); it is an API for now, and what other tools will ask.
+
+`GET /api/search` lists matching messages, newest first:
+
+| Parameter | Limits the search to |
+|---|---|
+| `q` | messages with every one of these words, in any order; part of a word counts. Words between double quotes are found together, as written. Upper and lower case and accents don't matter (`ποδηλατο` finds `Ποδήλατο`, `cafe` finds `café`) |
+| `person` | messages this person sent, in any chat (a `key` from `/api/people`) |
+| `with` | the chat between you and this person, both sides (a `key` from `/api/people`) |
+| `mine` | `true`: your own messages; `false`: other people's |
+| `archive`, `conversation` | one archive (its number), one conversation (its ID, as links carry it) |
+| `after`, `before` | a stretch of time: a date (`2026-03-01`, taken as UTC) or a full ISO time; `after` includes its moment, `before` doesn't |
+| `limit`, `offset` | which matches to return: 20 unless said, 100 at most |
+
+Without `q`, every message the other limits allow is listed, which is how to read what one person wrote in a given month. The answer has `total` (how many match in all) and `hits`, each with the archive, the conversation and its title, the message's ID, time, sender (`senderName`, `personKey`, `isOwner`), its `text`, and `link`: the `#conversationId=…&messageId=…` that opens it in ChatLens. A long message gives the part around the first word found (`textCut`).
+
+`GET /api/people` lists the people who sent messages, those with the most first, each with a `key`, name, number, message count and the archives they are in. `q` keeps those whose name, number or key has it; `archive` keeps to one archive.
+
+- **One person in several archives.** A `key` is the same one contact pictures are kept under: a Viber contact's phone number (`viber:tel:+…`), so the same person is found in every Viber archive that has their number; a Skype person's Skype ID. Nothing in the exports says that a Skype account and a Viber number are the same person, so those are two keys.
+- **What is searched** is what the viewer shows for a message, as text: what it says, a caption, a file's name, a link's title and address, a contact card. A message is also found by the message it quotes, by its earlier wordings (Viber edits) and by a tooltip (a call record's other name for someone); `foundIn` then gives that text. Unlike the viewer's search, the sender's name is not searched: use `person`.
+- **One hit per shown message.** Records the viewer folds into a message (a Viber edit record, a Skype translation) are part of that message's hit, under the ID its link opens. Emoji-only conversations (Skype's call reactions) are not indexed.
+- **Kept in step.** The index is written with each import, in the same transaction, and goes with an archive that is removed. Archives imported before there was an index get theirs when the server next starts, a few seconds for each hundred thousand messages; until then a search answers `"indexing": true` and may miss their messages. The index holds nothing of its own: it is worked out from the stored messages, and adds roughly half again to the size of the database.
+- The search is a read like the rest of the API, and as open: see **The server has no login** above.
+
 ## 🧩 How the code is organised
 
 ChatLens works on a source-neutral model, so more chat apps than Skype can be added. Skype is the first.
@@ -394,7 +420,7 @@ ChatLens works on a source-neutral model, so more chat apps than Skype can be ad
 - The messages an adapter shows are HTML, and **`processForDisplay`** (in `src/sources/index.ts`) is where they are made safe: it sanitizes them with an allowlist (`src/utils/sanitizeHtml.ts`), so no adapter has to be trusted to do it. An adapter should still escape plain text it puts into the HTML.
 - Everything else (the conversation list, message list, search, deep links, tab sharing) uses the model and `ProcessedMessage`, and never looks inside a source's messages.
 - Where an export comes from is behind **`ArchiveStore`** ([`src/storage/types.ts`](src/storage/types.ts)), with two backends: `MemoryArchiveStore` holds an upload for as long as the page is open, and `ServerArchiveStore` reads the library a ChatLens server keeps. Which one is active is decided once at start-up (`connectArchiveStore`, by asking `api/health`); an archive's ID says which backend holds it (`getStoreForArchive`), so an upload works the same with a server present. A library archive is listed without its messages (`ChatConversation.pending`), and the message store reads a conversation when it is opened.
-- The **server** is in [`server/`](server/) and runs in Bun: `db.ts` (the SQLite schema), `library.ts` (storing, reading and removing archives; media is copied into the data folder under names the server chooses, so nothing from an export shapes a path), `sources.ts` (finding exports in the source folders; a path from a request is only ever compared with what a scan finds), `importer.ts` (reading an export with the app's own loaders, the import log, and writing a Viber merge), `avatars.ts` (contact pictures, kept in the database and told from their bytes), `http.ts` (the API and the built app) and `main.ts`. It keeps messages in their source's own format. The one thing that looks inside them is the Viber merge, and its rules live with the Viber adapter in [`src/sources/viber/merge.ts`](src/sources/viber/merge.ts).
+- The **server** is in [`server/`](server/) and runs in Bun: `db.ts` (the SQLite schema), `library.ts` (storing, reading and removing archives; media is copied into the data folder under names the server chooses, so nothing from an export shapes a path), `sources.ts` (finding exports in the source folders; a path from a request is only ever compared with what a scan finds), `importer.ts` (reading an export with the app's own loaders, the import log, and writing a Viber merge), `avatars.ts` (contact pictures, kept in the database and told from their bytes), `search.ts` (the search index and the queries over it, the same for every source), `http.ts` (the API and the built app) and `main.ts`. It keeps messages in their source's own format. The one thing that looks inside them is the Viber merge, and its rules live with the Viber adapter in [`src/sources/viber/merge.ts`](src/sources/viber/merge.ts). The search index never looks inside either: it asks the source's adapter to show each conversation, as the viewer does, and reads the result as text ([`src/utils/plainText.ts`](src/utils/plainText.ts)). There is no DOM on the server, so the Skype adapter gives a message's text there instead of sanitized HTML.
 
 - Beyond text, a displayed message (`ProcessedMessage`, [`src/types/messages.ts`](src/types/messages.ts)) can carry a **caption**, a **quote**, an **attachment** (a voice message or file from the export), a **link** preview, a **location**, a **contact card** and **edited**/**forwarded** marks. They are optional, so a source that has none of them (Skype) is unaffected. `processForDisplay` also sanitizes `caption` and keeps a `link` only if it is an `http(s)` address.
 

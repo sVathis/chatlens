@@ -60,3 +60,11 @@ export const skypeMediaFiles = (): Record<string, Uint8Array | string> => ({
   [`${SKYPE_MEDIA_ID}.json`]: JSON.stringify({ filename: "synthetic.png", expiry_date: "", contents: {} }),
   [`${SKYPE_MEDIA_ID}.1.png`]: TINY_PNG,
 });
+
+/**
+ * Takes a library's schema back to before it had a search index (schema 4), for tests of
+ * what an older library gains when it is opened. Follow it with the PRAGMA user_version
+ * the test is about.
+ */
+export const BEFORE_SEARCH_INDEX =
+  "DROP TABLE message_index; DROP TABLE message_fts; ALTER TABLE archives DROP COLUMN index_version;";

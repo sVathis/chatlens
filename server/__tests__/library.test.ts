@@ -15,6 +15,7 @@ import {
   type Library,
 } from "../library";
 import {
+  BEFORE_SEARCH_INDEX,
   SKYPE_MEDIA_ID,
   TINY_PNG,
   skypeExport,
@@ -96,7 +97,7 @@ describe("a library whose list lines were kept by an earlier ChatLens", () => {
     expect(now["viber:10"]).toBe("Call or notice");
     // As the version before kept it: the placeholder as the line, the schema before this one
     library.db.exec(
-      "UPDATE conversations SET preview = '[system message]' WHERE id = 'viber:10'; PRAGMA user_version = 3;",
+      `${BEFORE_SEARCH_INDEX} UPDATE conversations SET preview = '[system message]' WHERE id = 'viber:10'; PRAGMA user_version = 3;`,
     );
     const messages = library.db.query("SELECT * FROM messages ORDER BY archive_id, conversation_id, position").all();
     const imports = library.db.query("SELECT * FROM imports").all();
@@ -104,7 +105,7 @@ describe("a library whose list lines were kept by an earlier ChatLens", () => {
 
     library = openLibrary(dataDir);
 
-    expect((library.db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(4);
+    expect((library.db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(5);
     // Every line is as a new import words it, before any conversation is read
     expect(previews(id)).toEqual(now);
     // The messages, the placeholder in them included, and the import log are as they were
@@ -123,7 +124,7 @@ describe("a library whose list lines were kept by an earlier ChatLens", () => {
     const skype = await store(library, skypeExport(5), "Skype");
     expect(previews(viber.id)["viber:20"]).toBe("[system message]");
     library.db.exec("UPDATE conversations SET preview = '[system message]' WHERE archive_id = " + skype.id);
-    library.db.exec("PRAGMA user_version = 3");
+    library.db.exec(`${BEFORE_SEARCH_INDEX} PRAGMA user_version = 3`);
     library.close();
 
     library = openLibrary(dataDir);

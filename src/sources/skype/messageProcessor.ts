@@ -6,6 +6,7 @@ import { extractMediaId } from "./mediaUtils";
 import { parseSkypeEmoji } from "./skypeEmoji";
 import { cleanDisplayName } from "./displayName";
 import { decodeXmlEntities } from "../../utils/xmlEntities";
+import { htmlToText } from "../../utils/plainText";
 import { debugLog } from "../../utils/debug";
 import { extractQuote, type SkypeQuote } from "./quote";
 import { skypeConversationKind } from "./kind";
@@ -241,10 +242,14 @@ function handleMediaMessage(
   const mediaId = extractMediaId(message.content);
   const hasMedia = Boolean(mediaId && mediaFiles);
 
-  // If media files are not available, parse and display filename/size like generic files
-  const content = hasMedia
-    ? parseMessageContent(message.content)
-    : parseMediaFileInfo(message.content);
+  // If media files are not available, parse and display filename/size like generic files.
+  // Where there is no DOM (the server, reading messages for its search index) the file is
+  // never shown, so its name, when the message gives one, is what the message says
+  const named = /<OriginalName v="/.test(message.content);
+  const content =
+    hasMedia && (DOMPurify.isSupported || !named)
+      ? parseMessageContent(message.content)
+      : parseMediaFileInfo(message.content);
 
   const processedMessage = createBaseMessage(
     message,
@@ -513,6 +518,10 @@ function parseMessageContent(content: string): string {
   for (const [pattern, replacement] of CONTENT_PATTERNS) {
     parsed = parsed.replace(pattern, replacement);
   }
+
+  // Where there is no DOM (the server, reading messages for its search index) nothing can
+  // be sanitized, so nothing but the text is given, escaped: never the HTML as it came
+  if (!DOMPurify.isSupported) return escapeText(htmlToText(parsed).text);
 
   return DOMPurify.sanitize(parsed, PURIFY_CONFIG);
 }
