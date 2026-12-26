@@ -242,10 +242,14 @@ function handleMediaMessage(
   const mediaId = extractMediaId(message.content);
   const hasMedia = Boolean(mediaId && mediaFiles);
 
-  // If media files are not available, parse and display filename/size like generic files
-  const content = hasMedia
-    ? parseMessageContent(message.content)
-    : parseMediaFileInfo(message.content);
+  // If media files are not available, parse and display filename/size like generic files.
+  // Where there is no DOM (the server, reading messages for its search index) the file is
+  // never shown, so its name, when the message gives one, is what the message says
+  const named = /<OriginalName v="/.test(message.content);
+  const content =
+    hasMedia && (DOMPurify.isSupported || !named)
+      ? parseMessageContent(message.content)
+      : parseMediaFileInfo(message.content);
 
   const processedMessage = createBaseMessage(
     message,

@@ -20,7 +20,7 @@ import type { Library } from "./library";
  * Raised when what is kept for a message changes, so archives indexed the old way are
  * indexed again when the server starts (see indexPending).
  */
-export const INDEX_VERSION = 1;
+export const INDEX_VERSION = 2;
 
 interface Person {
   name: string | null;
@@ -88,16 +88,20 @@ function entryOf(shown: ProcessedMessage, people: Map<string, Person>): IndexEnt
   };
 }
 
-/** Text as the index compares it: folded, and any white space a plain space. */
-const comparable = (text: string) => foldForSearch(text).replace(/\s/g, " ");
+/**
+ * Text as the index compares it: folded, and any run of white space one plain space, as
+ * in a query (see searchTerms), so a phrase is found across a line break or a blank line.
+ */
+const comparable = (text: string) => foldForSearch(text).replace(/\s+/g, " ");
 
 /**
  * Makes an archive's index again from its stored messages, and returns how many messages
  * it now holds. The caller's transaction decides whether it happens whole.
  *
  * The index is something worked out, so it never stands in the way of what it is worked
- * out from: a conversation its adapter can't show is left out and logged, and the rest
- * of the archive is indexed.
+ * out from: a conversation whose messages can't be read as text, by its adapter or here,
+ * is left out and logged, and the rest of the archive is indexed. Only a fault of the
+ * database itself is thrown.
  */
 export function indexArchive(db: Database, archiveId: number): number {
   const archive = db.query("SELECT source, owner_id FROM archives WHERE id = ?").get(archiveId) as {
@@ -138,12 +142,15 @@ export function indexArchive(db: Database, archiveId: number): number {
 
   let indexed = 0;
   for (const [conversationId] of conversations) {
-    let shown: ProcessedMessage[];
+    // Worked out whole before anything is written, so a conversation is in the index all
+    // or not at all
+    let entries: IndexEntry[];
     try {
       const messages = (bodies.values(archiveId, conversationId) as [string][]).map(
         ([body]) => JSON.parse(body) as SourceMessage,
       );
-      shown = source.process(messages, { ownerId: archive.owner_id, swapped: false, mediaFiles });
+      const shown = source.process(messages, { ownerId: archive.owner_id, swapped: false, mediaFiles });
+      entries = shown.map((message) => entryOf(message, people));
     } catch (error) {
       console.error(
         `[search] A conversation of archive ${archiveId} couldn't be read for the index and is left out of searches:`,
@@ -151,8 +158,7 @@ export function indexArchive(db: Database, archiveId: number): number {
       );
       continue;
     }
-    for (const message of shown) {
-      const entry = entryOf(message, people);
+    for (const entry of entries) {
       const { lastInsertRowid } = addRow.run(
         archiveId,
         conversationId,
@@ -185,19 +191,24 @@ const behind = (db: Database) =>
 /**
  * Indexes the archives that have no index, or one made an older way: those imported
  * before there was one. Each archive is done whole or not at all, taking its turn among
- * the changes to the library, and the server answers requests between two of them.
+ * the changes to the library, and the server answers requests between two of them. One
+ * that fails is logged and left for the next start; the others are still indexed.
  * Returns how many archives were indexed.
  */
 export async function indexPending(library: Library): Promise<number> {
   const { db } = library;
   let done = 0;
   for (const archiveId of behind(db)) {
-    await library.exclusive(() => {
-      // It may have been removed, or imported into again, while this waited its turn
-      if (!behind(db).includes(archiveId)) return;
-      db.transaction(() => indexArchive(db, archiveId))();
-      done++;
-    });
+    try {
+      await library.exclusive(() => {
+        // It may have been removed, or imported into again, while this waited its turn
+        if (!behind(db).includes(archiveId)) return;
+        db.transaction(() => indexArchive(db, archiveId))();
+        done++;
+      });
+    } catch (error) {
+      console.error(`[search] Archive ${archiveId} couldn't be indexed; it is tried again at the next start:`, error);
+    }
     await new Promise((resolve) => setTimeout(resolve, 0));
   }
   return done;
@@ -284,9 +295,19 @@ export function searchTerms(query: string): string[] {
 
 /** All of a text, or the part of it around the first of the words that is in it. */
 function excerpt(text: string, terms: string[]): { text: string; cut: boolean; found: boolean } {
-  let first = -1;
+  // The text as the index compares it (see comparable), each character with where in
+  // `text` it came from
   const { folded, offsets } = foldWithOffsets(text);
-  const searched = folded.replace(/\s/g, " ");
+  let searched = "";
+  const from: number[] = [];
+  for (let i = 0; i < folded.length; i++) {
+    const space = /\s/.test(folded[i]);
+    if (space && searched.endsWith(" ")) continue;
+    searched += space ? " " : folded[i];
+    from.push(offsets[i]);
+  }
+
+  let first = -1;
   for (const term of terms) {
     const at = searched.indexOf(term);
     if (at >= 0 && (first < 0 || at < first)) first = at;
@@ -295,8 +316,8 @@ function excerpt(text: string, terms: string[]): { text: string; cut: boolean; f
   if (text.length <= EXCERPT_LENGTH) return { text, cut: false, found };
 
   // A third of the room before the word, the rest from it on
-  const from = found ? Math.max(0, offsets[first] - Math.floor(EXCERPT_LENGTH / 3)) : 0;
-  const start = Math.min(from, text.length - EXCERPT_LENGTH);
+  const begin = found ? Math.max(0, from[first] - Math.floor(EXCERPT_LENGTH / 3)) : 0;
+  const start = Math.min(begin, text.length - EXCERPT_LENGTH);
   // Whole characters only
   const characters = [...text.slice(start, start + EXCERPT_LENGTH + 1)];
   if (start > 0 && /^[\udc00-\udfff]/.test(characters[0] ?? "")) characters.shift();
@@ -449,15 +470,25 @@ export function listPeople(
 ): PersonFound[] {
   const rows = library.db
     .query(
-      // The name and number are those on the person's newest message
-      `SELECT m.person_key, m.sender_name, p.name, p.number, max(m.ts) AS last, count(*) AS messages,
-              max(m.is_owner) AS is_owner, group_concat(DISTINCT m.archive_id) AS archives
-       FROM message_index m
-       JOIN archives a ON a.id = m.archive_id
-       LEFT JOIN people p ON p.archive_id = m.archive_id AND p.id = m.sender_id
-       WHERE a.state = 'ready' AND (?1 IS NULL OR m.archive_id = ?1)
-       GROUP BY m.person_key
-       ORDER BY messages DESC, m.person_key`,
+      // The name and number are those on the person's newest message, picked out by rank:
+      // with two max() in one grouped select SQLite may take bare columns from any row
+      `WITH sent AS (
+         SELECT m.person_key, m.archive_id, m.sender_id, m.sender_name, m.ts, m.is_owner,
+                row_number() OVER (PARTITION BY m.person_key ORDER BY m.ts IS NULL, m.ts DESC, m.id DESC) AS rank
+         FROM message_index m
+         JOIN archives a ON a.id = m.archive_id
+         WHERE a.state = 'ready' AND (?1 IS NULL OR m.archive_id = ?1)
+       ),
+       totals AS (
+         SELECT person_key, max(ts) AS last, count(*) AS messages, max(is_owner) AS is_owner,
+                group_concat(DISTINCT archive_id) AS archives
+         FROM sent GROUP BY person_key
+       )
+       SELECT t.person_key, n.sender_name, p.name, p.number, t.last, t.messages, t.is_owner, t.archives
+       FROM totals t
+       JOIN sent n ON n.person_key = t.person_key AND n.rank = 1
+       LEFT JOIN people p ON p.archive_id = n.archive_id AND p.id = n.sender_id
+       ORDER BY t.messages DESC, t.person_key`,
     )
     .all(options.archiveId ?? null) as {
     person_key: string;

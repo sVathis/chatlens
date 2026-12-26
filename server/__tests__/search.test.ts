@@ -144,6 +144,31 @@ describe("searching the library", () => {
     expect(searchMessages(library, { query: "bicycle green" }).total).toBe(0);
   });
 
+  it("finds quoted words across a line break or a blank line, and cuts around them", async () => {
+    const long = `${"filler words here. ".repeat(30)}the last\n\nchapter begins${" and goes on.".repeat(30)}`;
+    await store(library, viberChat(viberWith("first line\n\nsecond line", long)), "Viber");
+
+    expect(texts(searchMessages(library, { query: '"line second"' }))).toEqual(["first line\n\nsecond line"]);
+    const [hit] = searchMessages(library, { query: '"last chapter"' }).hits;
+    expect(hit.textCut).toBe(true);
+    expect(hit.text).toContain("the last\n\nchapter begins");
+  });
+
+  it("finds a Skype photo by its file name", async () => {
+    await store(
+      library,
+      skypeSaying(
+        '<URIObject type="Picture.1" uri="https://api.asm.skype.com/v1/objects/0-synthetic-photo">' +
+          'To view this shared photo, go to: <a href="https://login.skype.com/x">https://login.skype.com/x</a>' +
+          '<OriginalName v="holiday_beach.jpg"/><FileSize v="2048"/></URIObject>',
+        "RichText/UriObject",
+      ),
+      "Skype",
+    );
+
+    expect(texts(searchMessages(library, { query: "holiday_beach" }))).toEqual(["📷 holiday_beach.jpg (2.0 KB)"]);
+  });
+
   it("takes what a query says as words, never as a query language", async () => {
     await store(library, viberChat(viberWith('say "hi" OR (not) AND * col:x')), "Viber");
 
@@ -270,6 +295,18 @@ describe("searching one person's messages", () => {
     expect(listPeople(library, { query: "nobody of that name" })).toEqual([]);
   });
 
+  it("names a person as their newest message does", async () => {
+    await store(library, viberExport(), "Viber");
+    const renamed = viberWith("a newer message");
+    renamed.contacts["2"].name = "Alice Renamed";
+    await store(library, viberChat(renamed), "Viber again");
+    // And an older archive stored last, under the first name
+    await store(library, viberExport(), "Viber once more");
+
+    const [alice] = listPeople(library, { query: "alice" });
+    expect(alice).toMatchObject({ key: ALICE, name: "Alice Renamed" });
+  });
+
   it("keeps to what that person sent, in every chat they are in", async () => {
     await store(library, viberExport(), "Viber");
 
@@ -357,6 +394,42 @@ describe("the index and what it is made from", () => {
     expect(searchMessages(library, { query: "synthetic message" }).total).toBeGreaterThan(0);
     // Nothing is left to do the second time
     expect(await indexPending(library)).toBe(0);
+  });
+
+  it("leaves out a conversation it can't read as text, and the import still happens", async () => {
+    const process = viberSource.process;
+    // An adapter that gives one conversation a message whose contact card isn't text
+    viberSource.process = (messages, options) => {
+      const shown = process(messages, options);
+      const odd = { ...shown[0], contactCard: { number: 5 as unknown as string } };
+      // The direct chat (the one with the file) is left as it is
+      return shown.some((message) => message.attachment?.name?.includes("Quarterly")) ? shown : [...shown, odd];
+    };
+    try {
+      const viber = await store(library, viberExport(), "Viber");
+      expect(searchMessages(library, { archiveId: Number(viber.id) }).total).toBeGreaterThan(0);
+      expect(searchMessages(library, { query: "quarterly" }).total).toBe(1);
+      expect(searchMessages(library, { conversationId: VIBER_GROUP }).total).toBe(0);
+    } finally {
+      viberSource.process = process;
+    }
+  });
+
+  it("goes on to the next archive when one can't be indexed", async () => {
+    await store(library, viberExport(), "Viber");
+    await store(library, skypeExport(30), "Skype");
+    library.db.exec("DELETE FROM message_index; UPDATE archives SET index_version = 0;");
+    const exclusive = library.exclusive;
+    let calls = 0;
+    library.exclusive = <T,>(work: () => T | Promise<T>): Promise<T> =>
+      calls++ === 0 ? Promise.reject(new Error("synthetic fault")) : exclusive(work);
+    try {
+      expect(await indexPending(library)).toBe(1);
+    } finally {
+      library.exclusive = exclusive;
+    }
+    expect(searchMessages(library, { query: "synthetic message" }).total).toBeGreaterThan(0);
+    expect(searchMessages(library, { query: "quarterly" })).toMatchObject({ total: 0, indexing: true });
   });
 
   it("shows a message once, as the viewer does, under the ID a link opens", async () => {
