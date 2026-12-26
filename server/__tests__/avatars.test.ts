@@ -281,7 +281,7 @@ describe("a library from before pictures were kept on the server", () => {
 
     library = openLibrary(dataDir);
 
-    expect((library.db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(5);
+    expect((library.db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(6);
     expect(listArchives(library).map((archive) => archive.id)).toEqual([id]);
     expect(library.db.query("SELECT * FROM conversations ORDER BY archive_id, id").all()).toEqual(conversations);
     expect(library.db.query("SELECT * FROM messages ORDER BY archive_id, conversation_id, position").all()).toEqual(messages);

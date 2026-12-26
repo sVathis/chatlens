@@ -105,7 +105,7 @@ describe("a library whose list lines were kept by an earlier ChatLens", () => {
 
     library = openLibrary(dataDir);
 
-    expect((library.db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(5);
+    expect((library.db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(6);
     // Every line is as a new import words it, before any conversation is read
     expect(previews(id)).toEqual(now);
     // The messages, the placeholder in them included, and the import log are as they were

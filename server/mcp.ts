@@ -200,7 +200,7 @@ function tools(library: Library): Tool[] {
       name: "list_conversations",
       title: "List conversations",
       description:
-        "The conversations, the most recently active first: each one's archive, conversationId, title, kind (direct, group, community or service, where the source says), how many messages it has, its newest message's time and its link. In a chat with one other person, withPerson is that person's key. total says how many match in all.",
+        "The conversations, the most recently active first: each one's archive, conversationId, title, kind (direct, group, community or service, where the source says), how many messages it has, its newest message's time and its link. In a chat with one other person, withPerson is that person's key. total says how many match in all. indexing is true while some archive is still being indexed: until then its counts may be short.",
       inputSchema: {
         type: "object",
         properties: {
@@ -260,7 +260,7 @@ function tools(library: Library): Tool[] {
       name: "read_messages",
       title: "Read messages",
       description:
-        "Reads a conversation's messages in order, oldest first, as ChatLens shows them: around a message (messageId, which is then in the middle), from a position or a time on, or else the newest. Each message has its position (0 is the oldest), so the next page starts at start + limit and the one before at start - limit. total says how many messages the conversation has. When other archives hold the same conversation, otherArchiveIds lists them.",
+        "Reads a conversation's messages in order, oldest first, as ChatLens shows them: around a message (messageId, which is then in the middle), from a position or a time on, or else the newest. Each message has its position (0 is the oldest), so the next page starts at start + limit and the one before at start - limit. total says how many messages the conversation has. messageId may name a record ChatLens shows as part of another message (a Viber edit record, as links can): shownAs then gives that message's ID. When other archives hold the same conversation, otherArchiveIds lists them. indexing is true while the archive is still being indexed, and its messages may be missing; notIndexed says the conversation's messages couldn't be read for the index.",
       inputSchema: {
         type: "object",
         properties: {
@@ -296,7 +296,9 @@ function tools(library: Library): Tool[] {
           throw new ArgumentError(
             read.missing === "conversation"
               ? `No conversation ${conversationId}${archiveId === undefined ? "" : " in that archive"}. list_conversations gives the IDs.`
-              : `Conversation ${conversationId} has no message ${messageId}.`,
+              : read.indexing
+                ? `Conversation ${conversationId} has no message ${messageId} yet: its archive is still being indexed. Try again in a little while.`
+                : `Conversation ${conversationId} has no message ${messageId}.`,
           );
         }
         return read;

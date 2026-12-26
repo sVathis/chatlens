@@ -20,7 +20,7 @@ import type { Library } from "./library";
  * Raised when what is kept for a message changes, so archives indexed the old way are
  * indexed again when the server starts (see indexPending).
  */
-export const INDEX_VERSION = 2;
+export const INDEX_VERSION = 3;
 
 interface Person {
   name: string | null;
@@ -38,6 +38,8 @@ interface IndexEntry {
   kind: string;
   text: string;
   extra: string;
+  /** The records shown as part of it (a Viber edit record, a Skype translation's other half). */
+  records: string[];
 }
 
 /** The parts that say something, each once, a line apiece. */
@@ -85,6 +87,7 @@ function entryOf(shown: ProcessedMessage, people: Map<string, Person>): IndexEnt
     kind: shown.type,
     text,
     extra,
+    records: (shown.mergedIds ?? []).filter((id) => id !== shown.id),
   };
 }
 
@@ -112,6 +115,7 @@ export function indexArchive(db: Database, archiveId: number): number {
   const source = getSource(archive.source);
 
   db.query("DELETE FROM message_index WHERE archive_id = ?").run(archiveId);
+  db.query("DELETE FROM message_index_records WHERE archive_id = ?").run(archiveId);
 
   const people = new Map<string, Person>();
   const personRows = db
@@ -139,6 +143,11 @@ export function indexArchive(db: Database, archiveId: number): number {
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   const addText = db.query("INSERT INTO message_fts (rowid, folded) VALUES (?, ?)");
+  // A record is shown once; should an adapter ever show one twice, the first is kept
+  const addRecord = db.query(
+    `INSERT OR IGNORE INTO message_index_records (archive_id, conversation_id, record_id, message_id)
+     VALUES (?, ?, ?, ?)`,
+  );
 
   let indexed = 0;
   for (const [conversationId] of conversations) {
@@ -173,6 +182,7 @@ export function indexArchive(db: Database, archiveId: number): number {
         entry.extra,
       );
       addText.run(lastInsertRowid, comparable(`${entry.text}\n${entry.extra}`));
+      for (const record of entry.records) addRecord.run(archiveId, conversationId, record, entry.messageId);
       indexed++;
     }
   }
@@ -555,12 +565,13 @@ export interface ConversationFound {
  * The conversations, the most recently active first. `query` keeps those whose title has
  * it (case and accents don't matter); `chatWith` keeps the chats with one person (a key
  * from listPeople). Emoji-only conversations are left out: they are shown as reactions on
- * other messages, and have no messages of their own in the index.
+ * other messages, and have no messages of their own in the index. `indexing` is true
+ * while some archive is still being indexed: its conversations' counts may be short.
  */
 export function listConversations(
   library: Library,
   options: { query?: string; archiveId?: number; chatWith?: string; limit?: number; offset?: number } = {},
-): { total: number; conversations: ConversationFound[] } {
+): { total: number; conversations: ConversationFound[]; indexing: boolean } {
   const { db } = library;
   const where = ["a.state = 'ready'", "c.emoji_only = 0"];
   const values: (string | number)[] = [];
@@ -618,6 +629,7 @@ export function listConversations(
         link: `#${params.toString()}`,
       };
     }),
+    indexing: behind(db).length > 0,
   };
 }
 
@@ -629,7 +641,10 @@ export interface ReadParams {
    * message, when one is given) is read.
    */
   archiveId?: number;
-  /** The messages around this one, which is in the middle. */
+  /**
+   * The messages around this one, which is in the middle. A record shown as part of
+   * another message (a Viber edit record) stands for that message, as its link does.
+   */
   messageId?: string;
   /** From this place on (0 is the oldest message). */
   start?: number;
@@ -668,6 +683,18 @@ export interface ConversationRead {
   messages: MessageRead[];
   /** The other archives that have this conversation too. */
   otherArchiveIds: string[];
+  /**
+   * Set when messageId names a record shown as part of another message (a Viber edit
+   * record, a Skype translation's other half): that message's ID, as `messages` has it.
+   */
+  shownAs?: string;
+  /** True while this archive is still being indexed: its messages may be missing. */
+  indexing: boolean;
+  /**
+   * Set when the conversation has stored messages but none could be read as text for the
+   * index (the server's log says why), so none are given.
+   */
+  notIndexed?: true;
 }
 
 export const DEFAULT_READ_LIMIT = 30;
@@ -682,7 +709,7 @@ const MAX_READ_TEXT = 4000;
 export function readMessages(
   library: Library,
   params: ReadParams,
-): ConversationRead | { missing: "conversation" | "message" } {
+): ConversationRead | { missing: "conversation" } | { missing: "message"; indexing: boolean } {
   const { db } = library;
   const { conversationId, messageId } = params;
 
@@ -704,23 +731,41 @@ export function readMessages(
   const rowOf = db.query(
     "SELECT min(id) AS id FROM message_index WHERE archive_id = ? AND conversation_id = ? AND message_id = ?",
   );
+  const shownIn = db.query(
+    "SELECT message_id FROM message_index_records WHERE archive_id = ? AND conversation_id = ? AND record_id = ?",
+  );
+  /** The index row of a message in an archive, by its own ID or a record's shown in it. */
+  const find = (archive: number, id: string): { row: number; shownAs?: string } | null => {
+    const own = (rowOf.get(archive, conversationId, id) as { id: number | null }).id;
+    if (own !== null) return { row: own };
+    const record = shownIn.get(archive, conversationId, id) as { message_id: string } | null;
+    if (!record) return null;
+    const row = (rowOf.get(archive, conversationId, record.message_id) as { id: number | null }).id;
+    return row === null ? null : { row, shownAs: record.message_id };
+  };
+
+  const pending = behind(db);
   let archiveId = holding[0];
-  let target: number | null = null;
+  let target: { row: number; shownAs?: string } | null = null;
   if (messageId !== undefined) {
-    const found = holding
-      .map((id) => ({ id, row: (rowOf.get(id, conversationId, messageId) as { id: number | null }).id }))
-      .find((candidate) => candidate.row !== null);
-    if (!found) return { missing: "message" };
-    archiveId = found.id;
-    target = found.row;
+    for (const id of holding) {
+      target = find(id, messageId);
+      if (target) {
+        archiveId = id;
+        break;
+      }
+    }
+    if (!target) return { missing: "message", indexing: holding.some((id) => pending.includes(id)) };
   }
 
   const conversation = db
     .query(
-      `SELECT a.source, c.title FROM conversations c JOIN archives a ON a.id = c.archive_id
+      `SELECT a.source, c.title, c.emoji_only,
+              EXISTS (SELECT 1 FROM messages m WHERE m.archive_id = c.archive_id AND m.conversation_id = c.id) AS stored
+       FROM conversations c JOIN archives a ON a.id = c.archive_id
        WHERE c.archive_id = ? AND c.id = ?`,
     )
-    .get(archiveId, conversationId) as { source: SourceId; title: string };
+    .get(archiveId, conversationId) as { source: SourceId; title: string; emoji_only: number; stored: number };
   const { total } = db
     .query("SELECT count(*) AS total FROM message_index WHERE archive_id = ? AND conversation_id = ?")
     .get(archiveId, conversationId) as { total: number };
@@ -734,7 +779,7 @@ export function readMessages(
   const limit = Math.min(Math.max(1, Math.trunc(params.limit ?? DEFAULT_READ_LIMIT)), MAX_READ_LIMIT);
   let start: number;
   if (target !== null) {
-    start = Math.min(olderThan(target) - Math.floor(limit / 2), total - limit);
+    start = Math.min(olderThan(target.row) - Math.floor(limit / 2), total - limit);
   } else if (params.after !== undefined) {
     const { id } = db
       .query("SELECT max(id) AS id FROM message_index WHERE archive_id = ? AND conversation_id = ? AND ts >= ?")
@@ -780,5 +825,11 @@ export function readMessages(
       };
     }),
     otherArchiveIds: archives.filter((id) => id !== archiveId).map(String),
+    ...(target?.shownAs !== undefined ? { shownAs: target.shownAs } : {}),
+    indexing: pending.includes(archiveId),
+    // An emoji-only conversation is shown as reactions, so it has no messages to give
+    ...(total === 0 && conversation.stored === 1 && conversation.emoji_only === 0 && !pending.includes(archiveId)
+      ? { notIndexed: true as const }
+      : {}),
   };
 }

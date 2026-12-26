@@ -67,4 +67,4 @@ export const skypeMediaFiles = (): Record<string, Uint8Array | string> => ({
  * the test is about.
  */
 export const BEFORE_SEARCH_INDEX =
-  "DROP TABLE message_index; DROP TABLE message_fts; ALTER TABLE archives DROP COLUMN index_version;";
+  "DROP TABLE message_index_records; DROP TABLE message_index; DROP TABLE message_fts; ALTER TABLE archives DROP COLUMN index_version;";

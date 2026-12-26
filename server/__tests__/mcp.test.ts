@@ -4,8 +4,11 @@ import {
   CONVERSATION_ID,
   OTHER_ID,
   OWNER_ID,
+  createSyntheticExport,
   messageIdFor,
 } from "../../src/__tests__/fixtures/syntheticExport";
+import viberSample from "../../src/__tests__/fixtures/viberSample.json";
+import { viberSource } from "../../src/sources/viber";
 import { createHandler, MCP_PATH } from "../http";
 import { openLibrary, type Library } from "../library";
 import { openMcp, PROTOCOL_VERSIONS, type McpEndpoint } from "../mcp";
@@ -17,6 +20,7 @@ import {
   type SearchResult,
 } from "../search";
 import { skypeExport, store, tempDir, viberExport } from "../testing/synthetic";
+import { indexPending } from "../search";
 
 // The MCP endpoint over a temporary library. Every message here is made up: the viewer's
 // synthetic Skype export and the Viber exporter's own sample.
@@ -71,7 +75,7 @@ interface ToolResults {
     archives: { archiveId: string; source: string; label: string | null; messages: number; indexed: boolean }[];
   };
   list_people: { people: PersonFound[] };
-  list_conversations: { total: number; conversations: ConversationFound[] };
+  list_conversations: { total: number; conversations: ConversationFound[]; indexing: boolean };
   search_messages: SearchResult;
   read_messages: ConversationRead;
 }
@@ -241,6 +245,23 @@ describe("the MCP conversation", () => {
   });
 });
 
+/**
+ * The Viber sample with one more message from Alice, edited twice: Viber keeps it as the
+ * message (900, already with its final text) and a record for each edit (901, 902).
+ */
+function viberWithEdits() {
+  const raw = structuredClone(viberSample) as typeof viberSample & { chats: { messages: unknown[] }[] };
+  const text = "A synthetic message that is long enough to be told apart, about nothing at all.";
+  const earlier = "A synthetic message that is long enough to be told apart, about nothing much at all.";
+  const at = 1800000000000;
+  raw.chats[0].messages.push(
+    { id: 900, timestamp: at, authorId: 2, outgoing: false, kind: "text", text },
+    { id: 901, timestamp: at + 30000, authorId: 2, outgoing: false, kind: "text", text: earlier, edited: true },
+    { id: 902, timestamp: at + 48000, authorId: 2, outgoing: false, kind: "text", text, edited: true },
+  );
+  return viberSource.fromJson(raw);
+}
+
 describe("the MCP tools", () => {
   it("search messages as the search API does, with the same IDs and links", async () => {
     const viber = await store(library, viberExport(), "Viber");
@@ -367,6 +388,56 @@ describe("the MCP tools", () => {
     expect(await refusal("read_messages", { conversationId: CONVERSATION_ID, messageId: "no-such" })).toBe(
       `Conversation ${CONVERSATION_ID} has no message no-such.`,
     );
+  });
+
+  it("read around a record shown as part of another message, as its link does", async () => {
+    await store(library, viberWithEdits(), "Viber");
+    await store(library, skypeExport(30), "Skype");
+
+    for (const record of ["901", "902"]) {
+      const read = await call("read_messages", { conversationId: VIBER_DIRECT, messageId: record, limit: 3 });
+      expect(read.shownAs).toBe("900");
+      expect(read.messages.map((m) => m.messageId)).toContain("900");
+      expect(read.messages.map((m) => m.messageId)).not.toContain(record);
+    }
+    // The message itself is found as it is
+    expect((await call("read_messages", { conversationId: VIBER_DIRECT, messageId: "900" })).shownAs).toBeUndefined();
+
+    // A Skype translation's other half, either way round
+    const { special } = createSyntheticExport(30);
+    for (const [record, shown] of [
+      [special.ownerTranslationId, special.ownerTranslationOriginalId],
+      [special.otherTranslationOriginalId, special.otherTranslationId],
+    ]) {
+      const read = await call("read_messages", { conversationId: CONVERSATION_ID, messageId: record, limit: 5 });
+      expect(read.shownAs).toBe(shown);
+      expect(read.messages[2].messageId).toBe(shown);
+    }
+  });
+
+  it("say when an archive is still being indexed, or a conversation couldn't be", async () => {
+    await store(library, viberExport(), "Viber");
+    expect(await call("read_messages", { conversationId: VIBER_DIRECT })).toMatchObject({ indexing: false });
+    expect((await call("list_conversations")).indexing).toBe(false);
+
+    // As after an upgrade, before the server has indexed the archive again
+    library.db.exec("DELETE FROM message_index; DELETE FROM message_index_records; UPDATE archives SET index_version = 0;");
+    expect(await call("read_messages", { conversationId: VIBER_DIRECT })).toMatchObject({ total: 0, indexing: true });
+    expect((await call("list_conversations")).indexing).toBe(true);
+    expect(await refusal("read_messages", { conversationId: VIBER_DIRECT, messageId: "107" })).toContain(
+      "still being indexed",
+    );
+
+    await indexPending(library);
+    expect(await call("read_messages", { conversationId: VIBER_DIRECT, messageId: "107" })).toMatchObject({
+      indexing: false,
+    });
+
+    // A conversation the index left out has its messages stored, but none to give
+    library.db.query("DELETE FROM message_index WHERE conversation_id = ?").run(VIBER_DIRECT);
+    const leftOut = await call("read_messages", { conversationId: VIBER_DIRECT });
+    expect(leftOut).toMatchObject({ total: 0, indexing: false, notIndexed: true });
+    expect((await call("read_messages", { conversationId: "viber:20" })).notIndexed).toBeUndefined();
   });
 
   it("read a conversation two archives share from the one asked for, or the newest", async () => {

@@ -436,10 +436,11 @@ The assistant gets these tools, and no others:
 | `list_people` | the people who sent messages, with the `key` the other tools take (as `/api/people`) |
 | `list_conversations` | the conversations, the most recently active first; by title, by archive, or the chats with one person |
 | `search_messages` | `/api/search`, with every one of its limits (`query`, `person`, `chatWith`, `mine`, `archiveId`, `conversationId`, `after`, `before`, `limit`, `offset`) |
-| `read_messages` | a conversation's messages in order, oldest first: around a message, from a position or a time on, or the newest, up to 200 at a time |
+| `read_messages` | a conversation's messages in order, oldest first: around a message, from a position or a time on, or the newest, up to 200 at a time. A record ChatLens shows as part of another message (a Viber edit record, a Skype translation's other half) stands for that message, as its link does, and `shownAs` names it |
 
 - **Read-only.** No tool imports, removes or changes anything, and the tools read through a database connection of their own that SQLite opens read-only.
 - **The same IDs as links.** Every message comes with its archive, conversation and message IDs and its `link` (`#conversationId=…&messageId=…`), so the assistant can give you links that open the message in ChatLens, and what it finds can be matched with anything else keyed by those IDs.
+- **While the index is being made** (after an upgrade that changes it, until the server has indexed every archive again), `read_messages` and `list_conversations` answer `"indexing": true`, and an archive's messages may be missing from them. A conversation whose messages couldn't be read for the index (the server's log says why) is read as `"notIndexed": true`, with no messages.
 - **What the assistant reads leaves the server.** Messages a tool returns go to the assistant, and from it to whoever runs its model. Turn the endpoint on only for an assistant you would show those messages to.
 - **The token is the only lock.** It is sent with every request, over plain HTTP unless you put the server behind HTTPS, so anyone who can watch your network can read it (as they can read everything else the server sends). Keep it out of shared files, and make a new one if it gets out. The server won't start with a token under 32 characters. A request from a web page (one with an `Origin` header naming another site) is refused even with the token.
 
