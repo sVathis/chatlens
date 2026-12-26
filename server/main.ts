@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { createHandler } from "./http";
 import { openLibrary } from "./library";
+import { indexPending } from "./search";
 import type { SourceRoots } from "./sources";
 
 /**
@@ -46,6 +47,15 @@ console.log(`ChatLens server on http://${server.hostname}:${server.port} (data: 
 if (!existsSync(staticDir)) {
   console.log("No built app found: serving the API only. Run the dev server beside it.");
 }
+
+// Archives imported before the library had a search index get theirs now, while the
+// server is already answering
+indexPending(library).then(
+  (indexed) => {
+    if (indexed > 0) console.log(`Search index made for ${indexed} archive${indexed === 1 ? "" : "s"}.`);
+  },
+  (error) => console.error("[server] Making the search index failed:", error),
+);
 
 const stop = () => {
   server.stop();

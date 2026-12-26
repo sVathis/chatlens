@@ -6,6 +6,7 @@ import { extractMediaId } from "./mediaUtils";
 import { parseSkypeEmoji } from "./skypeEmoji";
 import { cleanDisplayName } from "./displayName";
 import { decodeXmlEntities } from "../../utils/xmlEntities";
+import { htmlToText } from "../../utils/plainText";
 import { debugLog } from "../../utils/debug";
 import { extractQuote, type SkypeQuote } from "./quote";
 import { skypeConversationKind } from "./kind";
@@ -513,6 +514,10 @@ function parseMessageContent(content: string): string {
   for (const [pattern, replacement] of CONTENT_PATTERNS) {
     parsed = parsed.replace(pattern, replacement);
   }
+
+  // Where there is no DOM (the server, reading messages for its search index) nothing can
+  // be sanitized, so nothing but the text is given, escaped: never the HTML as it came
+  if (!DOMPurify.isSupported) return escapeText(htmlToText(parsed).text);
 
   return DOMPurify.sanitize(parsed, PURIFY_CONFIG);
 }

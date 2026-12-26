@@ -5,7 +5,8 @@ import { join } from "node:path";
 /**
  * The library's database: one SQLite file in the data folder. Messages are kept in their
  * source's own format (body_json), as the viewer's adapters expect them; the server never
- * looks inside.
+ * looks inside. What they say is kept beside them as text for searching (message_index),
+ * worked out by those same adapters.
  */
 
 const MIGRATIONS: string[] = [
@@ -143,6 +144,44 @@ const MIGRATIONS: string[] = [
         AND m.position = 0
         AND json_extract(m.body_json, '$.kind') = 'system'
     );
+  `,
+  `
+  -- What each message says, as text, for searching across conversations and archives.
+  -- It is worked out from the stored messages by their source's adapter (server/search.ts)
+  -- and can be made again from them at any time: nothing is kept only here.
+  CREATE TABLE message_index (
+    id              INTEGER PRIMARY KEY,
+    archive_id      INTEGER NOT NULL REFERENCES archives(id) ON DELETE CASCADE,
+    conversation_id TEXT NOT NULL,
+    -- The message a link opens: a record shown as part of another is under that one
+    message_id      TEXT NOT NULL,
+    -- Milliseconds since 1970; NULL when the message carries no time that can be read
+    ts              INTEGER,
+    sender_id       TEXT NOT NULL,
+    -- The same person in any archive (their avatar key), else their ID in this one
+    person_key      TEXT NOT NULL,
+    sender_name     TEXT,
+    is_owner        INTEGER NOT NULL,
+    kind            TEXT NOT NULL,
+    -- What the message itself says
+    text            TEXT NOT NULL,
+    -- What else a search finds it by: the message it quotes, its earlier wordings
+    extra           TEXT NOT NULL
+  );
+  CREATE INDEX message_index_by_conversation ON message_index (archive_id, conversation_id, ts);
+  CREATE INDEX message_index_by_person ON message_index (person_key, ts);
+  CREATE INDEX message_index_by_time ON message_index (ts);
+
+  -- The text and the extra of each row, folded (no case, no accents), by the row's id.
+  -- Three letters at a time, so a search finds any part of a word, as the viewer's does.
+  CREATE VIRTUAL TABLE message_fts USING fts5(folded, tokenize = 'trigram');
+  CREATE TRIGGER message_index_removed AFTER DELETE ON message_index BEGIN
+    DELETE FROM message_fts WHERE rowid = old.id;
+  END;
+
+  -- Which way of indexing (INDEX_VERSION) an archive's rows were made with; 0 for none.
+  -- An archive that is behind is indexed again when the server starts.
+  ALTER TABLE archives ADD COLUMN index_version INTEGER NOT NULL DEFAULT 0;
   `,
 ];
 

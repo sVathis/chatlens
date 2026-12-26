@@ -1,3 +1,4 @@
+import { htmlToText } from "../../utils/plainText";
 import { parseSkypeEmoji } from "./skypeEmoji";
 
 /**
@@ -91,6 +92,8 @@ function withoutQuotes(content: string): string | null {
 /** HTML as the text it shows. The document made here is never rendered and runs nothing. */
 function toPlainText(html: string): string {
   const withBreaks = parseSkypeEmoji(html).replace(/<br\s*\/?>/gi, "\n");
+  // Where there is no DOM (the server, reading messages for its search index)
+  if (typeof DOMParser === "undefined") return htmlToText(withBreaks).text;
   return new DOMParser().parseFromString(withBreaks, "text/html").body.textContent ?? "";
 }
 

@@ -4,7 +4,7 @@ import { MAX_AVATAR_BYTES } from "../../src/model/chat";
 import { listAvatars, pictureType, putAvatar, readAvatar } from "../avatars";
 import { createHandler, WRITE_HEADER } from "../http";
 import { listArchives, openLibrary, removeArchive, type Library } from "../library";
-import { TINY_PNG, skypeExport, store, tempDir } from "../testing/synthetic";
+import { BEFORE_SEARCH_INDEX, TINY_PNG, skypeExport, store, tempDir } from "../testing/synthetic";
 
 // Contact pictures kept by the server library. The pictures are made-up bytes with real
 // file signatures; the keys are made-up IDs.
@@ -276,12 +276,12 @@ describe("a library from before pictures were kept on the server", () => {
     const messages = library.db.query("SELECT * FROM messages ORDER BY archive_id, conversation_id, position").all();
     const imports = library.db.query("SELECT * FROM imports").all();
     // As the schema before this one left it: no pictures table, the version before
-    library.db.exec("DROP TABLE avatars; PRAGMA user_version = 2;");
+    library.db.exec(`${BEFORE_SEARCH_INDEX} DROP TABLE avatars; PRAGMA user_version = 2;`);
     library.close();
 
     library = openLibrary(dataDir);
 
-    expect((library.db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(4);
+    expect((library.db.query("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(5);
     expect(listArchives(library).map((archive) => archive.id)).toEqual([id]);
     expect(library.db.query("SELECT * FROM conversations ORDER BY archive_id, id").all()).toEqual(conversations);
     expect(library.db.query("SELECT * FROM messages ORDER BY archive_id, conversation_id, position").all()).toEqual(messages);

@@ -35,6 +35,7 @@ import {
   type Library,
   type MediaToStore,
 } from "./library";
+import { indexArchive } from "./search";
 import { resolveExport, type SourceRoots } from "./sources";
 
 /** Thrown for what the user can be told and act on; anything else is a fault. */
@@ -552,6 +553,9 @@ async function applyMerge(library: Library, loaded: LoadedExport, plan: MergePla
         new Date().toISOString(),
         archiveId,
       );
+
+      // The archive's messages are not what they were: neither is what a search finds
+      indexArchive(db, archiveId);
     })();
   } catch (error) {
     // Nothing was written: take back what was copied for it

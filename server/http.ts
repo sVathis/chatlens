@@ -15,6 +15,7 @@ import {
   removeArchive,
   type Library,
 } from "./library";
+import { listPeople, searchMessages } from "./search";
 import { scanSources, type SourceRoots } from "./sources";
 
 /** What `GET /api/health` answers, which is how the app tells a ChatLens server from any other. */
@@ -271,6 +272,64 @@ async function handleAvatarWrite(request: Request, url: URL, library: Library): 
   return new Response("Method not allowed", { status: 405, headers: { Allow: "GET, HEAD, PUT, DELETE" } });
 }
 
+/** A count from a request: undefined when not given, null when it isn't one. */
+function wholeNumber(text: string | null): number | undefined | null {
+  if (text === null) return undefined;
+  return /^[0-9]{1,9}$/.test(text) ? Number(text) : null;
+}
+
+/** A time from a request, as a date ("2026-03-01", taken as UTC) or a full ISO time. */
+function timeOf(text: string | null): number | undefined | null {
+  if (text === null) return undefined;
+  const time = /^\d{4}-\d{2}-\d{2}/.test(text) ? Date.parse(text) : NaN;
+  return Number.isNaN(time) ? null : time;
+}
+
+/**
+ * GET /api/search: messages across the library, newest first (see SearchParams).
+ *   q             words to find; "words in quotes" together
+ *   archive       only this archive
+ *   conversation  only this conversation
+ *   person        only messages this person sent (a key from /api/people)
+ *   with          only the chat with this person, both sides (a key from /api/people)
+ *   mine          true for the owner's own messages only, false for other people's
+ *   after, before a date or an ISO time: at or after, and before
+ *   limit, offset which of the matches to return
+ */
+function handleSearch(url: URL, library: Library): Response {
+  const param = (name: string) => url.searchParams.get(name);
+  const refuse = (error: string) => json({ error }, 400);
+
+  const archive = param("archive");
+  const archiveId = archive === null ? undefined : parseArchiveId(archive);
+  if (archiveId === null) return refuse("archive must be an archive's ID.");
+
+  const mine = param("mine");
+  if (mine !== null && mine !== "true" && mine !== "false") return refuse("mine must be true or false.");
+
+  const [after, before] = [timeOf(param("after")), timeOf(param("before"))];
+  if (after === null || before === null) {
+    return refuse("after and before must be a date (2026-03-01) or an ISO time.");
+  }
+  const [limit, offset] = [wholeNumber(param("limit")), wholeNumber(param("offset"))];
+  if (limit === null || offset === null) return refuse("limit and offset must be whole numbers.");
+
+  return json(
+    searchMessages(library, {
+      query: param("q") ?? undefined,
+      archiveId,
+      conversationId: param("conversation") ?? undefined,
+      person: param("person") ?? undefined,
+      chatWith: param("with") ?? undefined,
+      mine: mine === null ? undefined : mine === "true",
+      after,
+      before,
+      limit,
+      offset,
+    }),
+  );
+}
+
 function handleApi(request: Request, url: URL, library: Library): Response {
   const path = url.pathname.slice("/api/".length).split("/");
 
@@ -284,6 +343,16 @@ function handleApi(request: Request, url: URL, library: Library): Response {
       return picture ? servePicture(request, picture) : notFound("Picture");
     }
     return notFound("Endpoint");
+  }
+
+  if (path.length === 1 && path[0] === "search") return handleSearch(url, library);
+  if (path.length === 1 && path[0] === "people") {
+    const archive = url.searchParams.get("archive");
+    const archiveId = archive === null ? undefined : parseArchiveId(archive);
+    if (archiveId === null) return json({ error: "archive must be an archive's ID." }, 400);
+    const limit = wholeNumber(url.searchParams.get("limit"));
+    if (limit === null) return json({ error: "limit must be a whole number." }, 400);
+    return json(listPeople(library, { query: url.searchParams.get("q") ?? undefined, archiveId, limit }));
   }
 
   if (path[0] !== "archives") return notFound("Endpoint");
