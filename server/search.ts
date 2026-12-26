@@ -214,6 +214,16 @@ export async function indexPending(library: Library): Promise<number> {
   return done;
 }
 
+/**
+ * A time as SearchParams takes it, from a date ("2026-03-01", taken as UTC) or a full ISO
+ * time: undefined when not given, null when it isn't one.
+ */
+export function parseTime(text: string | null | undefined): number | undefined | null {
+  if (text === null || text === undefined) return undefined;
+  const time = /^\d{4}-\d{2}-\d{2}/.test(text) ? Date.parse(text) : NaN;
+  return Number.isNaN(time) ? null : time;
+}
+
 export interface SearchParams {
   /**
    * Words to find, in any order, each anywhere in a message (part of a word counts).
@@ -521,4 +531,254 @@ export function listPeople(
     if (found.length === limit) break;
   }
   return found;
+}
+
+export interface ConversationFound {
+  archiveId: string;
+  source: SourceId;
+  conversationId: string;
+  title: string;
+  /** "direct", "group", "community" or "service", where the source says. */
+  kind: string | null;
+  memberCount: number | null;
+  /** In a chat with one other person, that person's key (as `person` and `chatWith` take it). */
+  withPerson: string | null;
+  /** How many messages the viewer shows in it (what readMessages counts). */
+  messages: number;
+  /** ISO time of its newest message. */
+  lastActivity: string;
+  /** The hash that opens the conversation in ChatLens. */
+  link: string;
+}
+
+/**
+ * The conversations, the most recently active first. `query` keeps those whose title has
+ * it (case and accents don't matter); `chatWith` keeps the chats with one person (a key
+ * from listPeople). Emoji-only conversations are left out: they are shown as reactions on
+ * other messages, and have no messages of their own in the index.
+ */
+export function listConversations(
+  library: Library,
+  options: { query?: string; archiveId?: number; chatWith?: string; limit?: number; offset?: number } = {},
+): { total: number; conversations: ConversationFound[] } {
+  const { db } = library;
+  const where = ["a.state = 'ready'", "c.emoji_only = 0"];
+  const values: (string | number)[] = [];
+  if (options.archiveId !== undefined) {
+    where.push("c.archive_id = ?");
+    values.push(options.archiveId);
+  }
+  if (options.chatWith !== undefined) {
+    where.push(`(c.archive_id, c.id) IN (${CHATS_WITH})`);
+    values.push(options.chatWith);
+  }
+  const rows = db
+    .query(
+      `SELECT c.archive_id, a.source, c.id, c.title, c.kind, c.member_count, c.last_activity,
+              CASE WHEN c.kind = 'direct' THEN coalesce(p.avatar_key, c.contact_id, c.id) END AS with_person
+       FROM conversations c
+       JOIN archives a ON a.id = c.archive_id
+       LEFT JOIN people p ON p.archive_id = c.archive_id AND p.id = coalesce(c.contact_id, c.id)
+       WHERE ${where.join(" AND ")}
+       ORDER BY c.last_activity DESC, c.archive_id DESC, c.position`,
+    )
+    .all(...values) as {
+    archive_id: number;
+    source: SourceId;
+    id: string;
+    title: string;
+    kind: string | null;
+    member_count: number | null;
+    last_activity: string;
+    with_person: string | null;
+  }[];
+
+  const wanted = comparable((options.query ?? "").trim());
+  const matching = wanted ? rows.filter((row) => comparable(row.title).includes(wanted)) : rows;
+  const limit = Math.min(Math.max(1, Math.trunc(options.limit ?? 50)), 200);
+  const offset = Math.max(0, Math.trunc(options.offset ?? 0));
+  const shown = db.query(
+    "SELECT count(*) AS n FROM message_index WHERE archive_id = ? AND conversation_id = ?",
+  );
+  return {
+    total: matching.length,
+    conversations: matching.slice(offset, offset + limit).map((row) => {
+      const params = new URLSearchParams();
+      params.set(CONVERSATION_ID_PARAM, row.id);
+      return {
+        archiveId: String(row.archive_id),
+        source: row.source,
+        conversationId: row.id,
+        title: row.title,
+        kind: row.kind,
+        memberCount: row.member_count,
+        withPerson: row.with_person,
+        messages: (shown.get(row.archive_id, row.id) as { n: number }).n,
+        lastActivity: row.last_activity,
+        link: `#${params.toString()}`,
+      };
+    }),
+  };
+}
+
+export interface ReadParams {
+  conversationId: string;
+  /**
+   * The archive to read it from. Two exports of one account can share a conversation:
+   * without one, the most recently changed archive that has the conversation (and the
+   * message, when one is given) is read.
+   */
+  archiveId?: number;
+  /** The messages around this one, which is in the middle. */
+  messageId?: string;
+  /** From this place on (0 is the oldest message). */
+  start?: number;
+  /** From the first message at or after this time (milliseconds since 1970). */
+  after?: number;
+  /** How many: 30 unless said, 200 at most. */
+  limit?: number;
+}
+
+export interface MessageRead {
+  /** Where it is in the conversation, as the viewer shows it: 0 is the oldest. */
+  position: number;
+  messageId: string;
+  timestamp: string | null;
+  senderId: string;
+  personKey: string;
+  senderName: string | null;
+  isOwner: boolean;
+  kind: string;
+  /** What the message says; a very long one is cut (`textCut`). */
+  text: string;
+  textCut: boolean;
+  link: string;
+}
+
+export interface ConversationRead {
+  archiveId: string;
+  source: SourceId;
+  conversationId: string;
+  conversationTitle: string;
+  /** How many messages it has in all. */
+  total: number;
+  /** The position of the first message given. */
+  start: number;
+  /** Oldest first. */
+  messages: MessageRead[];
+  /** The other archives that have this conversation too. */
+  otherArchiveIds: string[];
+}
+
+export const DEFAULT_READ_LIMIT = 30;
+export const MAX_READ_LIMIT = 200;
+const MAX_READ_TEXT = 4000;
+
+/**
+ * Some of a conversation's messages, in the order the viewer shows them, oldest first:
+ * those around a message, from a place or a time on, or else the newest. `missing` says
+ * what wasn't found.
+ */
+export function readMessages(
+  library: Library,
+  params: ReadParams,
+): ConversationRead | { missing: "conversation" | "message" } {
+  const { db } = library;
+  const { conversationId, messageId } = params;
+
+  const archives = (
+    db
+      .query(
+        `SELECT a.id FROM archives a
+         WHERE a.state = 'ready' AND a.id IN (SELECT archive_id FROM conversations WHERE id = ?)
+         ORDER BY a.updated_at DESC, a.id DESC`,
+      )
+      .values(conversationId) as [number][]
+  ).map(([id]) => id);
+  const holding =
+    params.archiveId === undefined ? archives : archives.filter((id) => id === params.archiveId);
+  if (holding.length === 0) return { missing: "conversation" };
+
+  // The index keeps messages in the order the adapter shows them, newest first, so a
+  // higher row ID is an older message
+  const rowOf = db.query(
+    "SELECT min(id) AS id FROM message_index WHERE archive_id = ? AND conversation_id = ? AND message_id = ?",
+  );
+  let archiveId = holding[0];
+  let target: number | null = null;
+  if (messageId !== undefined) {
+    const found = holding
+      .map((id) => ({ id, row: (rowOf.get(id, conversationId, messageId) as { id: number | null }).id }))
+      .find((candidate) => candidate.row !== null);
+    if (!found) return { missing: "message" };
+    archiveId = found.id;
+    target = found.row;
+  }
+
+  const conversation = db
+    .query(
+      `SELECT a.source, c.title FROM conversations c JOIN archives a ON a.id = c.archive_id
+       WHERE c.archive_id = ? AND c.id = ?`,
+    )
+    .get(archiveId, conversationId) as { source: SourceId; title: string };
+  const { total } = db
+    .query("SELECT count(*) AS total FROM message_index WHERE archive_id = ? AND conversation_id = ?")
+    .get(archiveId, conversationId) as { total: number };
+  const olderThan = (row: number) =>
+    (
+      db
+        .query("SELECT count(*) AS n FROM message_index WHERE archive_id = ? AND conversation_id = ? AND id > ?")
+        .get(archiveId, conversationId, row) as { n: number }
+    ).n;
+
+  const limit = Math.min(Math.max(1, Math.trunc(params.limit ?? DEFAULT_READ_LIMIT)), MAX_READ_LIMIT);
+  let start: number;
+  if (target !== null) {
+    start = Math.min(olderThan(target) - Math.floor(limit / 2), total - limit);
+  } else if (params.after !== undefined) {
+    const { id } = db
+      .query("SELECT max(id) AS id FROM message_index WHERE archive_id = ? AND conversation_id = ? AND ts >= ?")
+      .get(archiveId, conversationId, params.after) as { id: number | null };
+    start = id === null ? total : olderThan(id);
+  } else if (params.start !== undefined) {
+    start = Math.trunc(params.start);
+  } else {
+    start = total - limit;
+  }
+  start = Math.max(0, start);
+
+  const rows = db
+    .query(
+      `SELECT message_id, ts, sender_id, person_key, sender_name, is_owner, kind, text
+       FROM message_index WHERE archive_id = ? AND conversation_id = ?
+       ORDER BY id DESC LIMIT ? OFFSET ?`,
+    )
+    .all(archiveId, conversationId, limit, start) as Omit<HitRow, "archive_id" | "source" | "conversation_id" | "title" | "extra">[];
+
+  return {
+    archiveId: String(archiveId),
+    source: conversation.source,
+    conversationId,
+    conversationTitle: conversation.title,
+    total,
+    start,
+    messages: rows.map((row, index): MessageRead => {
+      const cut = row.text.length > MAX_READ_TEXT;
+      return {
+        position: start + index,
+        messageId: row.message_id,
+        timestamp: row.ts === null ? null : new Date(row.ts).toISOString(),
+        senderId: row.sender_id,
+        personKey: row.person_key,
+        senderName: row.sender_name,
+        isOwner: row.is_owner === 1,
+        kind: row.kind,
+        // Whole characters only
+        text: cut ? `${row.text.slice(0, MAX_READ_TEXT).replace(/[\ud800-\udbff]$/, "")}…` : row.text,
+        textCut: cut,
+        link: linkTo(conversationId, row.message_id),
+      };
+    }),
+    otherArchiveIds: archives.filter((id) => id !== archiveId).map(String),
+  };
 }

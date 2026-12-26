@@ -15,7 +15,8 @@ import {
   removeArchive,
   type Library,
 } from "./library";
-import { listPeople, searchMessages } from "./search";
+import type { McpEndpoint } from "./mcp";
+import { listPeople, parseTime, searchMessages } from "./search";
 import { scanSources, type SourceRoots } from "./sources";
 
 /** What `GET /api/health` answers, which is how the app tells a ChatLens server from any other. */
@@ -29,7 +30,12 @@ export interface ServerOptions {
   sources?: SourceRoots;
   /** Names the server answers to, beyond its addresses and its own name (see isKnownHost). */
   allowedHosts?: string[];
+  /** The read-only MCP endpoint, served at MCP_PATH when given (see mcp.ts). */
+  mcp?: McpEndpoint;
 }
+
+/** Where the MCP endpoint is served. */
+export const MCP_PATH = "/mcp";
 
 /**
  * Whether a request was addressed to this server by a name it goes by. There is no login,
@@ -217,7 +223,7 @@ const PICTURE_REFUSALS: Record<string, [number, string]> = {
  * piece and dropped there, so a body of any length costs the server no more than the
  * limit in memory.
  */
-async function readUpTo(request: Request, limit: number): Promise<Uint8Array | null> {
+export async function readUpTo(request: Request, limit: number): Promise<Uint8Array | null> {
   if (!request.body) return new Uint8Array();
   const reader = request.body.getReader();
   const pieces: Uint8Array[] = [];
@@ -278,13 +284,6 @@ function wholeNumber(text: string | null): number | undefined | null {
   return /^[0-9]{1,9}$/.test(text) ? Number(text) : null;
 }
 
-/** A time from a request, as a date ("2026-03-01", taken as UTC) or a full ISO time. */
-function timeOf(text: string | null): number | undefined | null {
-  if (text === null) return undefined;
-  const time = /^\d{4}-\d{2}-\d{2}/.test(text) ? Date.parse(text) : NaN;
-  return Number.isNaN(time) ? null : time;
-}
-
 /**
  * GET /api/search: messages across the library, newest first (see SearchParams).
  *   q             words to find; "words in quotes" together
@@ -307,7 +306,7 @@ function handleSearch(url: URL, library: Library): Response {
   const mine = param("mine");
   if (mine !== null && mine !== "true" && mine !== "false") return refuse("mine must be true or false.");
 
-  const [after, before] = [timeOf(param("after")), timeOf(param("before"))];
+  const [after, before] = [parseTime(param("after")), parseTime(param("before"))];
   if (after === null || before === null) {
     return refuse("after and before must be a date (2026-03-01) or an ISO time.");
   }
@@ -506,9 +505,10 @@ async function handleWrite(
 /**
  * Answers a request. Everything is a read, except importing an export (POST /api/imports),
  * removing an archive (DELETE /api/archives/:id), and storing or removing a contact
- * picture (PUT and DELETE /api/avatars/picture).
+ * picture (PUT and DELETE /api/avatars/picture). POST /mcp is the MCP endpoint, which
+ * only reads, when it is turned on.
  */
-export function createHandler({ library, staticDir, sources = {}, allowedHosts = [] }: ServerOptions) {
+export function createHandler({ library, staticDir, sources = {}, allowedHosts = [], mcp }: ServerOptions) {
   return (request: Request): Response | Promise<Response> => {
     const url = new URL(request.url);
     if (!isKnownHost(request.headers.get("Host") ?? url.host, allowedHosts)) {
@@ -516,6 +516,12 @@ export function createHandler({ library, staticDir, sources = {}, allowedHosts =
         "ChatLens doesn't answer to this name. Use the server's address, or add the name to CHATLENS_ALLOWED_HOSTS.",
         { status: 403, headers: { "Content-Type": "text/plain; charset=utf-8" } },
       );
+    }
+    // It has a token of its own, and its own rules
+    if (url.pathname === MCP_PATH) {
+      return mcp
+        ? mcp.handle(request)
+        : json({ error: "The MCP endpoint is off. Set CHATLENS_MCP_TOKEN to turn it on." }, 404);
     }
     if (request.method !== "GET" && request.method !== "HEAD") {
       return url.pathname.startsWith("/api/")

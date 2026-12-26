@@ -337,9 +337,10 @@ The server is configured from the environment:
 | `CHATLENS_STATIC` | The built app to serve | `./dist`, if it exists |
 | `CHATLENS_HOST` | Address to listen on | `0.0.0.0` (the whole network) |
 | `CHATLENS_ALLOWED_HOSTS` | Names the server answers to, comma-separated, beyond its IP addresses, `localhost` and the machine's own name (and `name.local`). `*` answers to any name | none |
+| `CHATLENS_MCP_TOKEN` | Turns on the read-only MCP endpoint at `/mcp` (see **Asking an assistant (MCP)**); every request to it must carry this token. 32 characters or more | none: off |
 | `PORT` | Port | `4180` |
 
-**The server has no login.** Anyone who can reach its address can read every archive in the library, and import or remove archives, so run it only on a network you trust, or set `CHATLENS_HOST=127.0.0.1` to keep it to this machine. A request that changes the library must come from the ChatLens page itself, so another website open in your browser can't import or remove anything.
+**The server has no login.** Anyone who can reach its address can read every archive in the library, and import or remove archives, so run it only on a network you trust, or set `CHATLENS_HOST=127.0.0.1` to keep it to this machine. A request that changes the library must come from the ChatLens page itself, so another website open in your browser can't import or remove anything. The MCP endpoint for assistants is the one part with a lock of its own: it is off unless given a token, and asks for it with every request (see **Asking an assistant (MCP)**).
 
 The server only answers when it is addressed by an IP address, `localhost` or the machine's own name. That stops a website from reaching it through a domain name of its own that it has pointed at your server (DNS rebinding). If you reach ChatLens by another name, say one your router gives it, list it in `CHATLENS_ALLOWED_HOSTS`; otherwise the server answers 403.
 
@@ -409,6 +410,39 @@ Without `q`, every message the other limits allow is listed, which is how to rea
 - **Kept in step.** The index is written with each import, in the same transaction, and goes with an archive that is removed. Archives imported before there was an index get theirs when the server next starts, a few seconds for each hundred thousand messages; until then a search answers `"indexing": true` and may miss their messages. The index holds nothing of its own: it is worked out from the stored messages, and adds roughly half again to the size of the database.
 - The search is a read like the rest of the API, and as open: see **The server has no login** above.
 
+#### Asking an assistant (MCP)
+
+The server can also answer an assistant (Claude, or any other that speaks MCP, the Model Context Protocol), so you can ask it about your archives in plain words: "what did Alice say about the bicycle last spring?", "find the message where we agreed on the date, and show me what came before it". The assistant looks things up with the search index above and reads the messages around what it finds.
+
+It is off unless you give a token. Make one and set it as `CHATLENS_MCP_TOKEN` (in `.env` for Docker), then restart the server:
+
+```bash
+openssl rand -hex 32
+```
+
+The endpoint is `http://<server>:4180/mcp`, and every request must carry the token as `Authorization: Bearer <token>`; without it the answer is 401. For Claude Code:
+
+```bash
+claude mcp add --transport http chatlens http://127.0.0.1:4180/mcp --header "Authorization: Bearer <token>"
+```
+
+Any other client that speaks MCP's Streamable HTTP transport and can send a header works the same way.
+
+The assistant gets these tools, and no others:
+
+| Tool | What it gives |
+|---|---|
+| `list_archives` | the archives, each with its ID, source, label, owner, export date and size |
+| `list_people` | the people who sent messages, with the `key` the other tools take (as `/api/people`) |
+| `list_conversations` | the conversations, the most recently active first; by title, by archive, or the chats with one person |
+| `search_messages` | `/api/search`, with every one of its limits (`query`, `person`, `chatWith`, `mine`, `archiveId`, `conversationId`, `after`, `before`, `limit`, `offset`) |
+| `read_messages` | a conversation's messages in order, oldest first: around a message, from a position or a time on, or the newest, up to 200 at a time |
+
+- **Read-only.** No tool imports, removes or changes anything, and the tools read through a database connection of their own that SQLite opens read-only.
+- **The same IDs as links.** Every message comes with its archive, conversation and message IDs and its `link` (`#conversationId=…&messageId=…`), so the assistant can give you links that open the message in ChatLens, and what it finds can be matched with anything else keyed by those IDs.
+- **What the assistant reads leaves the server.** Messages a tool returns go to the assistant, and from it to whoever runs its model. Turn the endpoint on only for an assistant you would show those messages to.
+- **The token is the only lock.** It is sent with every request, over plain HTTP unless you put the server behind HTTPS, so anyone who can watch your network can read it (as they can read everything else the server sends). Keep it out of shared files, and make a new one if it gets out. The server won't start with a token under 32 characters. A request from a web page (one with an `Origin` header naming another site) is refused even with the token.
+
 ## 🧩 How the code is organised
 
 ChatLens works on a source-neutral model, so more chat apps than Skype can be added. Skype is the first.
@@ -420,7 +454,7 @@ ChatLens works on a source-neutral model, so more chat apps than Skype can be ad
 - The messages an adapter shows are HTML, and **`processForDisplay`** (in `src/sources/index.ts`) is where they are made safe: it sanitizes them with an allowlist (`src/utils/sanitizeHtml.ts`), so no adapter has to be trusted to do it. An adapter should still escape plain text it puts into the HTML.
 - Everything else (the conversation list, message list, search, deep links, tab sharing) uses the model and `ProcessedMessage`, and never looks inside a source's messages.
 - Where an export comes from is behind **`ArchiveStore`** ([`src/storage/types.ts`](src/storage/types.ts)), with two backends: `MemoryArchiveStore` holds an upload for as long as the page is open, and `ServerArchiveStore` reads the library a ChatLens server keeps. Which one is active is decided once at start-up (`connectArchiveStore`, by asking `api/health`); an archive's ID says which backend holds it (`getStoreForArchive`), so an upload works the same with a server present. A library archive is listed without its messages (`ChatConversation.pending`), and the message store reads a conversation when it is opened.
-- The **server** is in [`server/`](server/) and runs in Bun: `db.ts` (the SQLite schema), `library.ts` (storing, reading and removing archives; media is copied into the data folder under names the server chooses, so nothing from an export shapes a path), `sources.ts` (finding exports in the source folders; a path from a request is only ever compared with what a scan finds), `importer.ts` (reading an export with the app's own loaders, the import log, and writing a Viber merge), `avatars.ts` (contact pictures, kept in the database and told from their bytes), `search.ts` (the search index and the queries over it, the same for every source), `http.ts` (the API and the built app) and `main.ts`. It keeps messages in their source's own format. The one thing that looks inside them is the Viber merge, and its rules live with the Viber adapter in [`src/sources/viber/merge.ts`](src/sources/viber/merge.ts). The search index never looks inside either: it asks the source's adapter to show each conversation, as the viewer does, and reads the result as text ([`src/utils/plainText.ts`](src/utils/plainText.ts)). There is no DOM on the server, so the Skype adapter gives a message's text there instead of sanitized HTML.
+- The **server** is in [`server/`](server/) and runs in Bun: `db.ts` (the SQLite schema), `library.ts` (storing, reading and removing archives; media is copied into the data folder under names the server chooses, so nothing from an export shapes a path), `sources.ts` (finding exports in the source folders; a path from a request is only ever compared with what a scan finds), `importer.ts` (reading an export with the app's own loaders, the import log, and writing a Viber merge), `avatars.ts` (contact pictures, kept in the database and told from their bytes), `search.ts` (the search index and the queries over it, the same for every source), `mcp.ts` (the read-only MCP endpoint over those queries), `http.ts` (the API and the built app) and `main.ts`. It keeps messages in their source's own format. The one thing that looks inside them is the Viber merge, and its rules live with the Viber adapter in [`src/sources/viber/merge.ts`](src/sources/viber/merge.ts). The search index never looks inside either: it asks the source's adapter to show each conversation, as the viewer does, and reads the result as text ([`src/utils/plainText.ts`](src/utils/plainText.ts)). There is no DOM on the server, so the Skype adapter gives a message's text there instead of sanitized HTML.
 
 - Beyond text, a displayed message (`ProcessedMessage`, [`src/types/messages.ts`](src/types/messages.ts)) can carry a **caption**, a **quote**, an **attachment** (a voice message or file from the export), a **link** preview, a **location**, a **contact card** and **edited**/**forwarded** marks. They are optional, so a source that has none of them (Skype) is unaffected. `processForDisplay` also sanitizes `caption` and keeps a `link` only if it is an `http(s)` address.
 
