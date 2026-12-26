@@ -183,6 +183,18 @@ const MIGRATIONS: string[] = [
   -- An archive that is behind is indexed again when the server starts.
   ALTER TABLE archives ADD COLUMN index_version INTEGER NOT NULL DEFAULT 0;
   `,
+  `
+  -- The records the viewer shows as part of another message (a Viber edit record, a Skype
+  -- translation's other half), by the message they are shown in, so a link to one of them
+  -- finds that message. Worked out with message_index, and made again with it.
+  CREATE TABLE message_index_records (
+    archive_id      INTEGER NOT NULL REFERENCES archives(id) ON DELETE CASCADE,
+    conversation_id TEXT NOT NULL,
+    record_id       TEXT NOT NULL,
+    message_id      TEXT NOT NULL,
+    PRIMARY KEY (archive_id, conversation_id, record_id)
+  ) WITHOUT ROWID;
+  `,
 ];
 
 /** Opens (and, the first time, creates) the database in a data folder. */

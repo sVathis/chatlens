@@ -6,6 +6,7 @@ import { HEALTH } from "../http";
 import { tempDir, writeSourceFiles } from "../testing/synthetic";
 
 const MAIN = resolve(import.meta.dir, "../main.ts");
+const MCP_TOKEN = "synthetic-token-0123456789abcdef0123456789";
 
 let stop: (() => Promise<void>) | null = null;
 afterEach(async () => {
@@ -67,7 +68,7 @@ describe("the server as it is run", () => {
     }
   });
 
-  it("works as the single file the Docker image runs, importing included", async () => {
+  it("works as the single file the Docker image runs, importing and MCP included", async () => {
     // What `bun run build:server` makes: the server and everything it imports, in one file
     const outdir = tempDir("main-bundle");
     const built = await Bun.build({ entrypoints: [MAIN], target: "bun", outdir });
@@ -86,6 +87,7 @@ describe("the server as it is run", () => {
           CHATLENS_STATIC: join(dataDir, "no-such-dist"),
           CHATLENS_SOURCE_VIBER: join(sources, "viber"),
           CHATLENS_SOURCE_SKYPE: join(sources, "skype"),
+          CHATLENS_MCP_TOKEN: MCP_TOKEN,
         },
         join(outdir, "main.js"),
       );
@@ -114,10 +116,66 @@ describe("the server as it is run", () => {
       expect(archive.source).toBe("viber");
       const opened = (await (await fetch(`${base}/api/archives/${archive.id}`)).json()) as { mediaKeys: string[] };
       expect(opened.mediaKeys).toEqual(["media/Alice Example/2023-11-14_104_photo1.jpg"]);
+
+      // An assistant finds the imported messages over MCP, with the token
+      const mcp = (body: unknown, token = MCP_TOKEN) =>
+        fetch(`${base}/mcp`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+      const initialized = (await (
+        await mcp({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18" } })
+      ).json()) as { result: { serverInfo: { name: string } } };
+      expect(initialized.result.serverInfo.name).toBe("chatlens");
+      const searched = (await (
+        await mcp({
+          jsonrpc: "2.0",
+          id: 2,
+          method: "tools/call",
+          params: { name: "search_messages", arguments: { query: "quarterly" } },
+        })
+      ).json()) as { result: { structuredContent: { hits: { archiveId: string; link: string }[] } } };
+      expect(searched.result.structuredContent.hits).toEqual([
+        expect.objectContaining({ archiveId: archive.id, link: "#conversationId=viber%3A10&messageId=107" }),
+      ]);
+      expect((await mcp({ jsonrpc: "2.0", id: 3, method: "ping" }, "x".repeat(40))).status).toBe(401);
     } finally {
       await stop?.();
       stop = null;
       for (const dir of [outdir, dataDir, sources]) rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("won't start with an MCP token too short to be safe", async () => {
+    const dataDir = tempDir("main-data");
+    try {
+      const child = Bun.spawn([process.execPath, MAIN], {
+        env: { ...process.env, CHATLENS_HOST: "127.0.0.1", PORT: "0", CHATLENS_DATA: dataDir, CHATLENS_MCP_TOKEN: "short" },
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      expect(await child.exited).toBe(1);
+      expect(await new Response(child.stderr).text()).toContain("CHATLENS_MCP_TOKEN is too short");
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true });
+    }
+  });
+
+  it("has no MCP endpoint without a token", async () => {
+    const dataDir = tempDir("main-data");
+    try {
+      const base = await start({ CHATLENS_DATA: dataDir, CHATLENS_STATIC: join(dataDir, "no-such-dist") });
+      const response = await fetch(`${base}/mcp`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize" }),
+      });
+      expect(response.status).toBe(404);
+    } finally {
+      await stop?.();
+      stop = null;
+      rmSync(dataDir, { recursive: true, force: true });
     }
   });
 

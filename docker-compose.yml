@@ -32,6 +32,9 @@ services:
       # This keeps other websites from reaching the server through your browser; it is
       # not a login.
       CHATLENS_ALLOWED_HOSTS: "${CHATLENS_ALLOWED_HOSTS:-}"
+      # Turns on the read-only MCP endpoint at /mcp for assistants; every request to it
+      # must carry this token. Empty: off. See .env.example.
+      CHATLENS_MCP_TOKEN: "${CHATLENS_MCP_TOKEN:-}"
 
     volumes:
       # The library: its database and the media copied into it. Keep this volume.
