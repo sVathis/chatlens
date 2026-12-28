@@ -14,6 +14,10 @@ export const DEEP_LINK_SETTLED_FRAMES = 3;
 // Upper bound on frames spent converging on the target (about 2s at 60fps).
 export const DEEP_LINK_MAX_SCROLL_FRAMES = 120;
 
+// How long the linked message stays highlighted once the scroll to it has finished (ms).
+// After that the highlight fades and the conversation looks as it does without a link.
+export const DEEP_LINK_HIGHLIGHT_DURATION = 5000;
+
 export const COPY_FEEDBACK_DURATION = 1500;
 
 export const TAB_BRIDGE_CHANNEL = "chatlens-deep-links-v1";

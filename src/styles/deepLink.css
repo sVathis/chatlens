@@ -37,9 +37,22 @@
   }
 }
 
+/*
+ * The highlight has had its time (DEEP_LINK_HIGHLIGHT_DURATION): the classes above are
+ * gone, and this only eases the row back to how it looks without a link
+ */
+.chatlens-deeplink-faded {
+  transition:
+    background-color 800ms ease,
+    box-shadow 800ms ease;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .chatlens-deeplink-flash {
     animation-duration: 1ms;
+  }
+  .chatlens-deeplink-faded {
+    transition-duration: 1ms;
   }
 }
 

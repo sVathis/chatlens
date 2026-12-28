@@ -4,6 +4,7 @@ import { MantineProvider } from "@mantine/core";
 import { MainContent } from "../components/Layout/MainContent";
 import { useMessageStore } from "../store/messageStore";
 import { buildDeepLinkUrl, parseDeepLinkLocation } from "../utils/deepLink";
+import { DEEP_LINK_HIGHLIGHT_DURATION } from "../constants/deepLink";
 import { skypeSource } from "../sources/skype";
 import {
   CONVERSATION_ID,
@@ -180,6 +181,32 @@ describe("deep-link navigation in the message view", () => {
     window.history.forward();
     await waitForNavigation(messageIdFor(COUNT - 1));
     expectCentered(messageIdFor(COUNT - 1));
+  });
+
+  it("lets the highlight fade a few seconds after the jump, and highlights each new jump afresh", async () => {
+    await renderWithExport();
+    await waitFor(() => container().scrollTop > 0, "initial scroll to bottom");
+
+    navigateInPage(linkTo(4_000));
+    await waitForNavigation(messageIdFor(4_000));
+    expect(highlighted()?.dataset.messageId).toBe(messageIdFor(4_000));
+
+    // Still there just before its time is up, gone just after it
+    await sleep(DEEP_LINK_HIGHLIGHT_DURATION - 1_000);
+    expect(highlighted()?.dataset.messageId).toBe(messageIdFor(4_000));
+    await waitFor(() => highlighted() === null, "highlight to fade", 3_000);
+    const row = document.querySelector<HTMLElement>(`[data-message-id="${messageIdFor(4_000)}"]`);
+    // Nothing of it shows; the row is still the one the link points at
+    expect(row?.className).not.toMatch(/chatlens-deeplink-(target|flash|approximate)/);
+    expect(row?.dataset.deeplinkFaded).toBe("true");
+    expect(row?.dataset.deeplinkTarget).toBe("true");
+    expectCentered(messageIdFor(4_000));
+
+    // The next jump is highlighted again, and the faded mark does not carry over to it
+    navigateInPage(linkTo(4_010));
+    await waitForNavigation(messageIdFor(4_010));
+    expect(highlighted()?.dataset.messageId).toBe(messageIdFor(4_010));
+    expect(document.querySelector("[data-deeplink-faded]")).toBeNull();
   });
 
   it("follows report links aimed at this tab, which change only the hash", async () => {
