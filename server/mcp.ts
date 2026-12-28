@@ -1,6 +1,17 @@
 import { Database } from "bun:sqlite";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { readUpTo } from "./http";
+import {
+  CATEGORIES,
+  CONFIDENCES,
+  DEFAULT_FINDINGS_LIMIT,
+  FINDINGS_ORDERS,
+  MAX_FINDINGS_LIMIT,
+  SEVERITIES,
+  listFindingRuns,
+  listFindings,
+  type FindingsOrder,
+} from "./findings";
 import { describeArchives, parseArchiveId, type Library } from "./library";
 import {
   DEFAULT_LIMIT,
@@ -24,8 +35,8 @@ import {
  * Streamable HTTP transport in its simplest form: each POST is one JSON-RPC message (or a
  * batch) and gets its answer as JSON, with no sessions and no event streams.
  *
- * Nothing here can change the library. The tools only call the queries in search.ts and
- * library.ts that read, and they read through a connection of their own that SQLite opens
+ * Nothing here can change the library. The tools only call the queries in search.ts,
+ * findings.ts and library.ts that read, and they read through a connection of their own that SQLite opens
  * read-only, so a write would fail there even if one were asked for.
  *
  * Every message and conversation is named by the same IDs as ChatLens' links, so what a
@@ -55,7 +66,12 @@ const INSTRUCTIONS = `ChatLens keeps a library of chat archives (Skype and Viber
 - Every message has a link (#conversationId=…&messageId=…): add it to the address ChatLens is opened at to show that message there. Quote messages by their link.
 - Times are ISO times in UTC. A time you give can be a date (2026-03-01, taken as UTC) or a full ISO time.
 
-Start with list_people or list_conversations to find whose messages to look at, then search_messages, then read_messages to see a message in its context.`;
+Start with list_people or list_conversations to find whose messages to look at, then search_messages, then read_messages to see a message in its context.
+
+The library may also hold findings: what an analysis run outside ChatLens (by a language model) marked in some conversations, such as insults, threats or belittling, each with the words it is about and a reason. For a question about how someone spoke (insulting, threatening, hostile), ask list_findings first, with person set to who wrote the messages. Three things to keep in mind and to tell the user:
+- A finding is that analysis' opinion, an indication for a person to check, not a fact. Read the message in its context (read_messages) before leaning on one, and give its link.
+- An analysis covers one person's messages in one conversation. list_finding_runs says what was analysed. No findings for someone can mean they were never analysed, not that there is nothing to find: say which.
+- When list_findings says runs is 0 the library has no findings at all; search_messages still works.`;
 
 interface Tool {
   name: string;
@@ -117,6 +133,27 @@ class Arguments {
       );
     }
     return value;
+  }
+
+  /** One of a few words; case doesn't matter. */
+  choice<Choice extends string>(name: string, choices: readonly Choice[]): Choice | undefined {
+    const value = this.text(name)?.trim().toLowerCase();
+    if (value === undefined) return undefined;
+    if (!(choices as readonly string[]).includes(value)) {
+      throw new ArgumentError(`${name} must be one of: ${choices.join(", ")}.`);
+    }
+    return value as Choice;
+  }
+
+  /** A list of words, or one word alone. */
+  texts(name: string): string[] | undefined {
+    const value = this.given(name);
+    if (value === undefined) return undefined;
+    const list = Array.isArray(value) ? value : [value];
+    if (list.some((item) => typeof item !== "string")) {
+      throw new ArgumentError(`${name} must be a list of strings.`);
+    }
+    return list as string[];
   }
 
   time(name: string): number | undefined {
@@ -303,6 +340,74 @@ function tools(library: Library): Tool[] {
         }
         return read;
       },
+    },
+    {
+      name: "list_findings",
+      title: "List findings",
+      description:
+        "What an analysis run outside ChatLens marked in messages: the gravest first. Each finding has its category, severity and confidence (the analysis' own labels), the quote it is about (the message's own words), the analysis' reason and caveat, the time and sender, and, when the library has the message (inLibrary), its archive, conversation, messageId, personKey and link, which read_messages takes. total, bySeverity and byCategory count everything that matches, not only the page given. Findings are a model's opinion for a person to check, not facts, and only cover what was analysed (list_finding_runs): runs is 0 when the library holds no findings. person, mine and archiveId leave out findings whose message the library doesn't have.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          person: string("Only findings about messages this person sent (a key from list_people)."),
+          mine: { type: "boolean", description: "true: only about the owner's own messages; false: only about other people's." },
+          archiveId: ARCHIVE_ID,
+          conversationId: string("Only this conversation."),
+          run: string("Only this analysis run (its name from list_finding_runs)."),
+          categories: {
+            type: "array",
+            items: { type: "string" },
+            description: `Only these categories. The analysis uses: ${CATEGORIES.join(", ")}.`,
+          },
+          severities: {
+            type: "array",
+            items: { type: "string", enum: SEVERITIES },
+            description: "Only these severities.",
+          },
+          minConfidence: {
+            type: "string",
+            enum: CONFIDENCES,
+            description: "Only findings the analysis was at least this sure of.",
+          },
+          query: string(
+            "Words to find in the quote or the reason, every one; part of a word counts. Case and accents don't matter.",
+          ),
+          after: string("Only messages at or after this time: a date (2026-03-01, UTC) or an ISO time."),
+          before: string("Only messages before this time: a date (2026-03-01, UTC) or an ISO time."),
+          order: {
+            type: "string",
+            enum: FINDINGS_ORDERS,
+            description: "severity (unless said): by severity, then category, then confidence, then time. Or newest, or oldest.",
+          },
+          limit: LIMIT(DEFAULT_FINDINGS_LIMIT, MAX_FINDINGS_LIMIT),
+          offset: OFFSET,
+        },
+      },
+      run: (args) =>
+        listFindings(library, {
+          person: args.text("person"),
+          mine: args.flag("mine"),
+          archiveId: args.archive("archiveId"),
+          conversationId: args.text("conversationId"),
+          run: args.text("run"),
+          categories: args.texts("categories"),
+          severities: args.texts("severities"),
+          minConfidence: args.choice("minConfidence", CONFIDENCES),
+          query: args.text("query"),
+          after: args.time("after"),
+          before: args.time("before"),
+          order: args.choice<FindingsOrder>("order", FINDINGS_ORDERS),
+          limit: args.count("limit", MAX_FINDINGS_LIMIT),
+          offset: args.count("offset"),
+        }),
+    },
+    {
+      name: "list_finding_runs",
+      title: "List analysis runs",
+      description:
+        "The analysis runs whose findings the library holds: each one's name (what list_findings takes as run), the sources and conversations its findings are about, how many findings it has by severity, and when it was made and read. A run covers one person's messages in one conversation, so this says what has been analysed at all. A run that found nothing is listed with 0 findings.",
+      inputSchema: { type: "object", properties: {} },
+      run: () => ({ runs: listFindingRuns(library) }),
     },
   ];
 }

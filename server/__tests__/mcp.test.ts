@@ -222,7 +222,15 @@ describe("the MCP conversation", () => {
       tools: { name: string; description: string; annotations: unknown; inputSchema: unknown }[];
     }>("tools/list");
     const names = result!.tools.map((tool) => tool.name);
-    expect(names).toEqual(["list_archives", "list_people", "list_conversations", "search_messages", "read_messages"]);
+    expect(names).toEqual([
+      "list_archives",
+      "list_people",
+      "list_conversations",
+      "search_messages",
+      "read_messages",
+      "list_findings",
+      "list_finding_runs",
+    ]);
     for (const tool of result!.tools) {
       expect(tool.annotations).toMatchObject({ readOnlyHint: true, destructiveHint: false });
       expect(tool.inputSchema).toMatchObject({ type: "object", additionalProperties: false });

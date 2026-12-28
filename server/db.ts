@@ -195,6 +195,56 @@ const MIGRATIONS: string[] = [
     PRIMARY KEY (archive_id, conversation_id, record_id)
   ) WITHOUT ROWID;
   `,
+  `
+  -- What an analysis made outside ChatLens says about messages (server/findings.ts): each
+  -- run is one findings.json in the findings folder, read and kept here so it can be
+  -- asked about. The folder is where they live: a run that is gone from it is removed
+  -- here, and one that changed is read again.
+  CREATE TABLE finding_runs (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    -- Its folder within the findings folder ('' for the folder itself)
+    path        TEXT NOT NULL UNIQUE,
+    name        TEXT NOT NULL,
+    -- The file as it was when read, to tell when it has changed
+    size_bytes  INTEGER NOT NULL,
+    modified_at TEXT NOT NULL,
+    file_hash   TEXT NOT NULL,
+    imported_at TEXT NOT NULL
+  );
+
+  -- One finding: a message, and what the analysis says of it. It names its message by the
+  -- IDs links use and belongs to no archive: which archive has that message is looked up
+  -- when findings are asked for, so archives can come and go.
+  CREATE TABLE findings (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id          INTEGER NOT NULL REFERENCES finding_runs(id) ON DELETE CASCADE,
+    -- Its place in the run's file
+    position        INTEGER NOT NULL,
+    source          TEXT NOT NULL,
+    conversation_id TEXT,
+    message_id      TEXT,
+    -- As the analysis gave them; the library's own are used where the message is found
+    ts              INTEGER,
+    sender_name     TEXT,
+    category        TEXT NOT NULL,
+    severity        TEXT NOT NULL,
+    confidence      TEXT NOT NULL,
+    quote           TEXT NOT NULL,
+    quote_match     TEXT NOT NULL,
+    reason          TEXT NOT NULL,
+    caveat          TEXT NOT NULL
+  );
+  CREATE INDEX findings_by_run ON findings (run_id, position);
+
+  -- A message by its ID alone, which is how a finding names it
+  CREATE INDEX message_index_by_message ON message_index (message_id, conversation_id);
+  `,
+  `
+  -- A run's summary.json says which conversation it was about, so a change to it is a
+  -- change to the run: its size and time as they were when read, '' when it had none.
+  -- A run kept before this has '' and is read again once if it has a summary.
+  ALTER TABLE finding_runs ADD COLUMN summary_stamp TEXT NOT NULL DEFAULT '';
+  `,
 ];
 
 /** Opens (and, the first time, creates) the database in a data folder. */

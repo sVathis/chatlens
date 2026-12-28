@@ -95,7 +95,7 @@ function entryOf(shown: ProcessedMessage, people: Map<string, Person>): IndexEnt
  * Text as the index compares it: folded, and any run of white space one plain space, as
  * in a query (see searchTerms), so a phrase is found across a line break or a blank line.
  */
-const comparable = (text: string) => foldForSearch(text).replace(/\s+/g, " ");
+export const comparable = (text: string) => foldForSearch(text).replace(/\s+/g, " ");
 
 /**
  * Makes an archive's index again from its stored messages, and returns how many messages
@@ -191,7 +191,7 @@ export function indexArchive(db: Database, archiveId: number): number {
   return indexed;
 }
 
-const behind = (db: Database) =>
+export const behind = (db: Database) =>
   (
     db
       .query("SELECT id FROM archives WHERE state = 'ready' AND index_version <> ? ORDER BY id")
@@ -347,7 +347,7 @@ function excerpt(text: string, terms: string[]): { text: string; cut: boolean; f
 }
 
 /** The hash of a message's link, as the viewer reads it (src/utils/deepLink.ts). */
-function linkTo(conversationId: string, messageId: string): string {
+export function linkTo(conversationId: string, messageId: string): string {
   const params = new URLSearchParams();
   params.set(CONVERSATION_ID_PARAM, conversationId);
   params.set(MESSAGE_ID_PARAM, messageId);

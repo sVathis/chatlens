@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
+import { scanFindings, type FindingsScan } from "./findings";
 import { createHandler, MCP_PATH } from "./http";
 import { openLibrary } from "./library";
 import { MIN_TOKEN_LENGTH, openMcp } from "./mcp";
@@ -14,6 +15,9 @@ import type { SourceRoots } from "./sources";
  *   CHATLENS_STATIC  the built app to serve                  (default ./dist, if it exists)
  *   CHATLENS_SOURCE_SKYPE, CHATLENS_SOURCE_VIBER, CHATLENS_SOURCE_GMAIL
  *                    the folders exports are imported from; they are only read
+ *   CHATLENS_FINDINGS
+ *                    the folder analysis findings are read from (each run a folder with a
+ *                    findings.json); it is only read
  *   CHATLENS_HOST    the address to listen on                (default 0.0.0.0: the whole LAN)
  *   CHATLENS_ALLOWED_HOSTS
  *                    names the server answers to, comma-separated, beyond its addresses,
@@ -35,6 +39,8 @@ const sources: SourceRoots = {
   gmail: folder(process.env.CHATLENS_SOURCE_GMAIL),
 };
 
+const findingsDir = folder(process.env.CHATLENS_FINDINGS);
+
 const mcpToken = process.env.CHATLENS_MCP_TOKEN ?? "";
 if (mcpToken !== "" && mcpToken.length < MIN_TOKEN_LENGTH) {
   // Not left off quietly: whoever set it expects it to be on, and it isn't safe to be
@@ -55,6 +61,7 @@ const server = Bun.serve({
     sources,
     allowedHosts: (process.env.CHATLENS_ALLOWED_HOSTS ?? "").split(",").map((name) => name.trim()).filter(Boolean),
     mcp,
+    findingsDir,
   }),
 });
 
@@ -73,7 +80,37 @@ indexPending(library).then(
   (error) => console.error("[server] Making the search index failed:", error),
 );
 
+// Findings are read from their folder now, and again every few minutes, so a new analysis
+// shows up without a restart. Only what changed is said, and a folder that isn't there
+// (a drive not mounted) changes nothing.
+const FINDINGS_EVERY_MS = 5 * 60 * 1000;
+let findingsSeen: boolean | undefined;
+const sayFindings = (scan: FindingsScan) => {
+  if (scan.available !== findingsSeen) {
+    findingsSeen = scan.available;
+    console.log(
+      scan.available
+        ? `Findings folder: ${findingsDir}`
+        : `The findings folder isn't there or is empty (${findingsDir}): the findings already read are kept.`,
+    );
+  }
+  const said = (count: number, what: string) => (count > 0 ? [`${count} run${count === 1 ? "" : "s"} ${what}`] : []);
+  const changes = [...said(scan.imported.length, "read"), ...said(scan.removed.length, "removed")];
+  if (changes.length > 0) console.log(`Findings: ${changes.join(", ")}.`);
+  for (const { run, problem } of scan.problems) console.error(`[findings] ${run}: ${problem}`);
+};
+const readFindings = () =>
+  scanFindings(library, findingsDir).then(sayFindings, (error) =>
+    console.error("[server] Reading the findings folder failed:", error),
+  );
+let findingsTimer: ReturnType<typeof setInterval> | undefined;
+if (findingsDir) {
+  void readFindings();
+  findingsTimer = setInterval(readFindings, FINDINGS_EVERY_MS);
+}
+
 const stop = () => {
+  clearInterval(findingsTimer);
   server.stop();
   mcp?.close();
   library.close();

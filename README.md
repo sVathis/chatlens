@@ -302,6 +302,7 @@ What [`docker-compose.yml`](docker-compose.yml) sets up:
 | | |
 |---|---|
 | Exports | `/sources/skype`, `/sources/viber` and `/sources/gmail`, mounted **read-only**. Gmail's is reserved: listed, not read |
+| Findings | `/findings`, mounted **read-only** from `CHATLENS_FINDINGS` (`./exports/findings` when unset, made empty if it isn't there). Optional: see **Findings from an analysis** |
 | Library | The `chatlens-data` volume at `/data`: the database and the media copied into it. `docker compose down` keeps it; `docker compose down --volumes` deletes it |
 | Port | `4180` (`CHATLENS_PORT`), published on the address in `CHATLENS_BIND_IP`: `0.0.0.0` for your whole network, `127.0.0.1` (the default when unset) for this machine only, or one address of the machine |
 | Limits | The server runs as an unprivileged user, the container's own files are read-only, and it has no extra capabilities. It can write to `/data` and nowhere else |
@@ -334,6 +335,7 @@ The server is configured from the environment:
 | `CHATLENS_SOURCE_SKYPE` | Folder with Skype exports to import (each a folder with `messages.json` and `media/`) | none: nothing to import |
 | `CHATLENS_SOURCE_VIBER` | Folder with Viber exports to import (each a folder with `viber_export.json` and `media/`) | none: nothing to import |
 | `CHATLENS_SOURCE_GMAIL` | Reserved for Gmail (Google Takeout). Listed in the Library screen, but nothing in it is read yet | none |
+| `CHATLENS_FINDINGS` | Folder with the findings of analyses made outside ChatLens (each run a folder with a `findings.json`; see **Findings from an analysis**). Only read | none: no findings |
 | `CHATLENS_STATIC` | The built app to serve | `./dist`, if it exists |
 | `CHATLENS_HOST` | Address to listen on | `0.0.0.0` (the whole network) |
 | `CHATLENS_ALLOWED_HOSTS` | Names the server answers to, comma-separated, beyond its IP addresses, `localhost` and the machine's own name (and `name.local`). `*` answers to any name | none |
@@ -437,12 +439,46 @@ The assistant gets these tools, and no others:
 | `list_conversations` | the conversations, the most recently active first; by title, by archive, or the chats with one person |
 | `search_messages` | `/api/search`, with every one of its limits (`query`, `person`, `chatWith`, `mine`, `archiveId`, `conversationId`, `after`, `before`, `limit`, `offset`) |
 | `read_messages` | a conversation's messages in order, oldest first: around a message, from a position or a time on, or the newest, up to 200 at a time. A record ChatLens shows as part of another message (a Viber edit record, a Skype translation's other half) stands for that message, as its link does, and `shownAs` names it |
+| `list_findings` | `/api/findings`: what an analysis marked in messages, the gravest first, by who wrote the message and with every other limit it has (see **Findings from an analysis**) |
+| `list_finding_runs` | the analysis runs the library holds, so the assistant can tell "nothing was found" from "this was never analysed" |
 
 - **Read-only.** No tool imports, removes or changes anything, and the tools read through a database connection of their own that SQLite opens read-only.
 - **The same IDs as links.** Every message comes with its archive, conversation and message IDs and its `link` (`#conversationId=…&messageId=…`), so the assistant can give you links that open the message in ChatLens, and what it finds can be matched with anything else keyed by those IDs.
 - **While the index is being made** (after an upgrade that changes it, until the server has indexed every archive again), `read_messages` and `list_conversations` answer `"indexing": true`, and an archive's messages may be missing from them. A conversation whose messages couldn't be read for the index (the server's log says why) is read as `"notIndexed": true`, with no messages.
 - **What the assistant reads leaves the server.** Messages a tool returns go to the assistant, and from it to whoever runs its model. Turn the endpoint on only for an assistant you would show those messages to.
 - **The token is the only lock.** It is sent with every request, over plain HTTP unless you put the server behind HTTPS, so anyone who can watch your network can read it (as they can read everything else the server sends). Keep it out of shared files, and make a new one if it gets out. The server won't start with a token under 32 characters. A request from a web page (one with an `Origin` header naming another site) is refused even with the token.
+
+#### Findings from an analysis
+
+ChatLens judges nothing itself. The [chatlens-analysis](https://github.com/sVathis/chatlens-analysis) tools do: they read one conversation, ask a language model about one person's messages in it, and write a `findings.json` (which messages, a category such as `threat` or `direct_insult`, a severity, the words in question and a reason). The server can read those files, so findings can be asked for across analyses and by who wrote the message, and an assistant can answer "what insulting things did Alice write?" from them instead of reading every message itself.
+
+Give the server the folder the analyses are in, as `CHATLENS_FINDINGS` (in `.env` for Docker). Each run is a folder with a `findings.json`, the folder itself or up to two levels inside it:
+
+```
+findings/
+  viber-analysis-22/findings.json
+  skype-analysis-1/findings.json
+```
+
+- **The folder is where findings live.** The server reads it when it starts and every five minutes after, and never writes there. A run whose file (or its `summary.json`) changed is read again and replaces what was kept of it; a run whose file is gone is removed. When the folder itself isn't there or is empty (a drive that isn't mounted, or the empty folder Docker makes in its place) nothing is changed, and neither is what was kept from a folder inside it that can't be read. So to remove the last run, leave something else in the folder, such as a `README`. To read it at once, without waiting: `curl -X POST -H "X-ChatLens: 1" http://127.0.0.1:4180/api/findings/scan`.
+- **A finding is matched to its message by the IDs links use**: the conversation and message ID it carries (a Skype finding has the conversation in its ChatLens link, so run the analysis with `--chatlens-url`; without one, the message's own ID is used when only one conversation has it). The match is made when findings are asked for, so it doesn't matter whether the archive or the findings came first, and a finding whose message isn't in the library is still listed, with `"inLibrary": false`.
+- **`GET /api/findings`** lists them, the gravest first (severity, then category, then confidence, then time). Each has its `category`, `severity`, `confidence`, `quote`, `reason` and `caveat`, and, when the library has the message, its archive, conversation, `messageId`, the sender's `personKey` and the `link` that opens it. `total`, `bySeverity` and `byCategory` count everything that matches.
+
+  | Parameter | Meaning |
+  |---|---|
+  | `person` | Only findings about messages this person sent (a key from `/api/people`) |
+  | `mine` | `true`: only the owner's own messages; `false`: only other people's |
+  | `archive`, `conversation`, `run` | Only this archive, this conversation, this analysis run |
+  | `category`, `severity` | Only these; several with commas (`severity=high,medium`) |
+  | `confidence` | At least this sure: `high`, `medium` or `low` |
+  | `q` | Words to find in the quote or the reason; case and accents don't matter |
+  | `after`, `before` | A date or an ISO time |
+  | `order` | `severity` (unless said), `newest` or `oldest` |
+  | `limit`, `offset` | Which of the matches to return (30 unless said, 200 at most) |
+
+  `GET /api/findings/runs` lists the runs: what has been analysed at all.
+- **Findings are a model's opinion.** The labels are the analysis' own, for a person to check against the message and what was said around it. They are not statements of fact, and an analysis covers only the conversation and the person it was run for: no findings about someone can mean nobody analysed their messages.
+- **Findings are private.** They quote your messages. Keep the folder where you keep your exports, not in a git repository, and remember that whoever can reach the server can read them, as they can read the messages.
 
 ## 🧩 How the code is organised
 
@@ -455,7 +491,7 @@ ChatLens works on a source-neutral model, so more chat apps than Skype can be ad
 - The messages an adapter shows are HTML, and **`processForDisplay`** (in `src/sources/index.ts`) is where they are made safe: it sanitizes them with an allowlist (`src/utils/sanitizeHtml.ts`), so no adapter has to be trusted to do it. An adapter should still escape plain text it puts into the HTML.
 - Everything else (the conversation list, message list, search, deep links, tab sharing) uses the model and `ProcessedMessage`, and never looks inside a source's messages.
 - Where an export comes from is behind **`ArchiveStore`** ([`src/storage/types.ts`](src/storage/types.ts)), with two backends: `MemoryArchiveStore` holds an upload for as long as the page is open, and `ServerArchiveStore` reads the library a ChatLens server keeps. Which one is active is decided once at start-up (`connectArchiveStore`, by asking `api/health`); an archive's ID says which backend holds it (`getStoreForArchive`), so an upload works the same with a server present. A library archive is listed without its messages (`ChatConversation.pending`), and the message store reads a conversation when it is opened.
-- The **server** is in [`server/`](server/) and runs in Bun: `db.ts` (the SQLite schema), `library.ts` (storing, reading and removing archives; media is copied into the data folder under names the server chooses, so nothing from an export shapes a path), `sources.ts` (finding exports in the source folders; a path from a request is only ever compared with what a scan finds), `importer.ts` (reading an export with the app's own loaders, the import log, and writing a Viber merge), `avatars.ts` (contact pictures, kept in the database and told from their bytes), `search.ts` (the search index and the queries over it, the same for every source), `mcp.ts` (the read-only MCP endpoint over those queries), `http.ts` (the API and the built app) and `main.ts`. It keeps messages in their source's own format. The one thing that looks inside them is the Viber merge, and its rules live with the Viber adapter in [`src/sources/viber/merge.ts`](src/sources/viber/merge.ts). The search index never looks inside either: it asks the source's adapter to show each conversation, as the viewer does, and reads the result as text ([`src/utils/plainText.ts`](src/utils/plainText.ts)). There is no DOM on the server, so the Skype adapter gives a message's text there instead of sanitized HTML.
+- The **server** is in [`server/`](server/) and runs in Bun: `db.ts` (the SQLite schema), `library.ts` (storing, reading and removing archives; media is copied into the data folder under names the server chooses, so nothing from an export shapes a path), `sources.ts` (finding exports in the source folders; a path from a request is only ever compared with what a scan finds), `importer.ts` (reading an export with the app's own loaders, the import log, and writing a Viber merge), `avatars.ts` (contact pictures, kept in the database and told from their bytes), `search.ts` (the search index and the queries over it, the same for every source), `findings.ts` (reading the findings folder, and matching each finding to its message when findings are asked for), `mcp.ts` (the read-only MCP endpoint over those queries), `http.ts` (the API and the built app) and `main.ts`. It keeps messages in their source's own format. The one thing that looks inside them is the Viber merge, and its rules live with the Viber adapter in [`src/sources/viber/merge.ts`](src/sources/viber/merge.ts). The search index never looks inside either: it asks the source's adapter to show each conversation, as the viewer does, and reads the result as text ([`src/utils/plainText.ts`](src/utils/plainText.ts)). There is no DOM on the server, so the Skype adapter gives a message's text there instead of sanitized HTML.
 
 - Beyond text, a displayed message (`ProcessedMessage`, [`src/types/messages.ts`](src/types/messages.ts)) can carry a **caption**, a **quote**, an **attachment** (a voice message or file from the export), a **link** preview, a **location**, a **contact card** and **edited**/**forwarded** marks. They are optional, so a source that has none of them (Skype) is unaffected. `processForDisplay` also sanitizes `caption` and keeps a `link` only if it is an `http(s)` address.
 
