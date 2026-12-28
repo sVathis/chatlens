@@ -13,6 +13,7 @@ import { FindingMark } from "./FindingMark";
 import { useFindingMarks } from "../../hooks/useFindingMarks";
 import { showsFindingsOf, useFindingsStore } from "../../store/findingsStore";
 import {
+  DEEP_LINK_HIGHLIGHT_DURATION,
   DEEP_LINK_MAX_SCROLL_FRAMES,
   DEEP_LINK_SETTLED_FRAMES,
 } from "../../constants/deepLink";
@@ -23,7 +24,10 @@ export interface MessageScrollRequest {
   messageId: string;
 }
 
-/** The message a deep link points at. Stays highlighted after navigation completes. */
+/**
+ * The message a deep link points at. Highlighted for DEEP_LINK_HIGHLIGHT_DURATION once
+ * navigation completes; after that it is still the target, but looks like any other.
+ */
 export interface DeepLinkHighlight {
   requestId: number;
   messageId: string;
@@ -80,6 +84,24 @@ export function MessageList({
   // Whose messages are marked: as chosen in the Findings screen
   const findingsWhose = useFindingsStore((state) => state.whose);
   const [flashedRequestId, setFlashedRequestId] = useState<number | null>(null);
+  const [fadedRequestId, setFadedRequestId] = useState<number | null>(null);
+
+  /**
+   * The highlight is there to show where the link led, not to stay: a while after the
+   * scroll has finished it fades, and the row looks as it would without a link. Each
+   * navigation (a new link, Back, Forward) highlights its target afresh.
+   */
+  const settledRequestId = deepLinkHighlight?.settled ? deepLinkHighlight.requestId : null;
+  useEffect(() => {
+    if (settledRequestId === null) return;
+    const timer = window.setTimeout(
+      () => setFadedRequestId(settledRequestId),
+      DEEP_LINK_HIGHLIGHT_DURATION,
+    );
+    return () => window.clearTimeout(timer);
+  }, [settledRequestId]);
+  const isHighlightFaded =
+    deepLinkHighlight != null && fadedRequestId === deepLinkHighlight.requestId;
 
   const filteredMessages = useMemo(() => {
     if (!searchQuery.trim()) return messages;
@@ -235,8 +257,9 @@ export function MessageList({
           // Its findings, when there are marks and its sender's are among those shown
           const marked =
             (!isDate && showsFindingsOf(findingsWhose, message.isOwner) && findingMarks?.[message.id]) || undefined;
+          const isHighlighted = isDeepLinkTarget && !isHighlightFaded;
           const isFlashing =
-            isDeepLinkTarget &&
+            isHighlighted &&
             deepLinkHighlight.settled &&
             flashedRequestId !== deepLinkHighlight.requestId;
 
@@ -299,13 +322,16 @@ export function MessageList({
                   // The scroll to it has finished: until then the list keeps correcting
                   // its position, and would undo any other scroll
                   data-deeplink-settled={(isDeepLinkTarget && deepLinkHighlight.settled) || undefined}
+                  // Its highlight has faded: it looks like any other row
+                  data-deeplink-faded={(isDeepLinkTarget && isHighlightFaded) || undefined}
                   className={[
                     "chatlens-message-row",
-                    isDeepLinkTarget && "chatlens-deeplink-target",
-                    isDeepLinkTarget &&
+                    isHighlighted && "chatlens-deeplink-target",
+                    isHighlighted &&
                       deepLinkHighlight.approximate &&
                       "chatlens-deeplink-approximate",
                     isFlashing && "chatlens-deeplink-flash",
+                    isDeepLinkTarget && isHighlightFaded && "chatlens-deeplink-faded",
                     // Only a marked row, and only while marks are on (styles/findingMarks.css)
                     marked && "chatlens-has-finding",
                   ]
