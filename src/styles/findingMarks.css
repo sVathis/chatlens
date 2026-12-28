@@ -1,0 +1,5 @@
+/* A message row that has a finding: its mark is laid over it, and needs it to stand on.
+   The class is only there while marks are switched on. */
+.chatlens-message-row.chatlens-has-finding {
+  position: relative;
+}

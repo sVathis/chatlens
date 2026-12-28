@@ -9,6 +9,8 @@ import { filterMessages } from "../../utils/messageSearch";
 import { buildVirtualRows } from "../../utils/virtualRows";
 import { useLook } from "../../look";
 import { SkypeDateRow } from "./SkypeDateRow";
+import { FindingMark } from "./FindingMark";
+import { useFindingMarks } from "../../hooks/useFindingMarks";
 import {
   DEEP_LINK_MAX_SCROLL_FRAMES,
   DEEP_LINK_SETTLED_FRAMES,
@@ -72,6 +74,8 @@ export function MessageList({
   isGroup = false,
 }: MessageListProps) {
   const look = useLook();
+  // Null while the marks are switched off: nothing below then adds anything to a row
+  const findingMarks = useFindingMarks();
   const [flashedRequestId, setFlashedRequestId] = useState<number | null>(null);
 
   const filteredMessages = useMemo(() => {
@@ -296,6 +300,8 @@ export function MessageList({
                       deepLinkHighlight.approximate &&
                       "chatlens-deeplink-approximate",
                     isFlashing && "chatlens-deeplink-flash",
+                    // Only a marked row, and only while marks are on (styles/findingMarks.css)
+                    findingMarks?.[message.id] && "chatlens-has-finding",
                   ]
                     .filter(Boolean)
                     .join(" ")}
@@ -323,6 +329,9 @@ export function MessageList({
                     isGroup={isGroup}
                     onCopyLink={onCopyMessageLink}
                   />
+                  {findingMarks?.[message.id] && (
+                    <FindingMark findings={findingMarks[message.id]} bubbleOnRight={!isCentred && message.isOwner} />
+                  )}
                   {isSearchResult && onGoToOriginal && (
                     // Under the result, on the side its bubble is on
                     <Box

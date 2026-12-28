@@ -566,7 +566,12 @@ interface FindingRow {
  * about the message (who sent it, which archive) leaves out the findings whose message
  * the library doesn't have, since nothing is known of them there.
  */
-export function listFindings(library: Library, params: FindingsParams = {}): FindingsResult {
+export function listFindings(
+  library: Library,
+  params: FindingsParams = {},
+  /** Every match, whatever the limit: only for a question with few answers (one conversation's). */
+  whole = false,
+): FindingsResult {
   const { db } = library;
   const where: string[] = [];
   const values: (string | number)[] = [];
@@ -583,6 +588,11 @@ export function listFindings(library: Library, params: FindingsParams = {}): Fin
   if (params.run !== undefined) {
     where.push("r.name = ?");
     values.push(params.run);
+  }
+  if (params.conversationId !== undefined) {
+    // One that doesn't say its conversation may still turn out to be in this one
+    where.push("(f.conversation_id = ? OR f.conversation_id IS NULL)");
+    values.push(params.conversationId);
   }
   const rows = db
     .query(
@@ -649,7 +659,7 @@ export function listFindings(library: Library, params: FindingsParams = {}): Fin
     total: chosen.length,
     bySeverity: count((row) => row.severity),
     byCategory: count((row) => row.category),
-    findings: chosen.slice(offset, offset + limit).map(({ row, found, ts }): Finding => {
+    findings: (whole ? chosen : chosen.slice(offset, offset + limit)).map(({ row, found, ts }): Finding => {
       const title = found
         ? ((titleOf.get(found.archiveId, found.conversationId) as { title: string } | null)?.title ?? null)
         : null;
@@ -678,6 +688,23 @@ export function listFindings(library: Library, params: FindingsParams = {}): Fin
     runs: (db.query("SELECT count(*) AS n FROM finding_runs").get() as { n: number }).n,
     indexing: behind(db).length > 0,
   };
+}
+
+/**
+ * The findings about one conversation's messages in one archive, by the ID of the message
+ * the viewer shows (a record shown as part of another message is under that message), the
+ * gravest first for each. What the viewer marks messages from.
+ */
+export function findingsOfConversation(
+  library: Library,
+  archiveId: number,
+  conversationId: string,
+): Record<string, Finding[]> {
+  const byMessage: Record<string, Finding[]> = {};
+  for (const finding of listFindings(library, { archiveId, conversationId }, true).findings) {
+    if (finding.messageId !== null) (byMessage[finding.messageId] ??= []).push(finding);
+  }
+  return byMessage;
 }
 
 /** The analysis runs the library holds, by name. */

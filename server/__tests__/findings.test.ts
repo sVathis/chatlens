@@ -6,6 +6,7 @@ import { CONVERSATION_ID, messageIdFor } from "../../src/__tests__/fixtures/synt
 import viberSample from "../../src/__tests__/fixtures/viberSample.json";
 import { viberSource } from "../../src/sources/viber";
 import {
+  findingsOfConversation,
   listFindingRuns,
   listFindings,
   scanFindings,
@@ -492,6 +493,58 @@ describe("findings and the library's messages", () => {
     const page = listFindings(library, { limit: 2, offset: 1 });
     expect(page.total).toBe(5);
     expect(ids(page)).toEqual(["109", "103"]);
+  });
+});
+
+describe("a conversation's findings, for marking its messages", () => {
+  it("gives them by the message the viewer shows, the gravest first, and only that archive's", async () => {
+    const viber = await store(library, viberWithEdits(), "Viber");
+    const skype = await store(library, skypeExport(30), "Skype");
+    writeRun("viber-analysis-1", [
+      viberFinding(103, 1700000120000, { severity: "low" }),
+      viberFinding(103, 1700000120000, { severity: "high", category: "threat", quote: "Meet at 5pm?" }),
+      viberFinding(101, 1700000000000),
+      // About an earlier wording: marked on the message as it is shown
+      viberFinding(901, 1800000030000),
+      // Not in the library
+      viberFinding(5555, 1700000900000),
+    ]);
+    writeRun("skype-analysis-1", [skypeFinding(3)]);
+    // More findings than a page of the list holds: every one is given
+    writeRun(
+      "viber-analysis-2",
+      Array.from({ length: 250 }, (_, index) => viberFinding(102, 1700000060000, { quote: `Hi ${index}` })),
+    );
+    await scan();
+
+    const marks = findingsOfConversation(library, Number(viber.id), VIBER_DIRECT);
+    expect(Object.keys(marks).sort()).toEqual(["101", "102", "103", "900"]);
+    expect(marks["103"].map((finding) => finding.severity)).toEqual(["high", "low"]);
+    expect(marks["103"][0]).toMatchObject({ category: "threat", quote: "Meet at 5pm?", inLibrary: true });
+    expect(marks["900"]).toHaveLength(1);
+    expect(marks["102"]).toHaveLength(250);
+
+    expect(Object.keys(findingsOfConversation(library, Number(skype.id), CONVERSATION_ID))).toEqual([messageIdFor(3)]);
+    // Another archive's conversation, or one nobody analysed
+    expect(findingsOfConversation(library, Number(skype.id), VIBER_DIRECT)).toEqual({});
+    expect(findingsOfConversation(library, Number(viber.id), "viber:20")).toEqual({});
+  });
+
+  it("is served for an archive's conversation", async () => {
+    const viber = await store(library, viberExport(), "Viber");
+    writeRun("viber-analysis-1", [viberFinding(103, 1700000120000)]);
+    await scan();
+    const handler = createHandler({ library });
+    const get = async (path: string) => (await handler(new Request(`http://localhost${path}`))) as Response;
+
+    const response = await get(`/api/archives/${viber.id}/findings?id=${encodeURIComponent(VIBER_DIRECT)}`);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual(
+      JSON.parse(JSON.stringify({ findings: findingsOfConversation(library, Number(viber.id), VIBER_DIRECT) })),
+    );
+    expect(await (await get(`/api/archives/${viber.id}/findings?id=viber%3A20`)).json()).toEqual({ findings: {} });
+    expect((await get(`/api/archives/${viber.id}/findings`)).status).toBe(404);
+    expect((await get("/api/archives/x/findings?id=viber%3A10")).status).toBe(404);
   });
 });
 

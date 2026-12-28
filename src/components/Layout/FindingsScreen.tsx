@@ -12,6 +12,7 @@ import {
   NativeSelect,
   Paper,
   Stack,
+  Switch,
   Text,
   TextInput,
   Tooltip,
@@ -31,6 +32,7 @@ import {
 import { useFindingsStore } from "../../store/findingsStore";
 import { useLibraryStore } from "../../store/libraryStore";
 import { useMessageStore } from "../../store/messageStore";
+import { SEVERITIES, SEVERITY_COLORS, findingWords as words } from "../../utils/findingLabels";
 
 /**
  * The findings of analyses made outside ChatLens (chatlens-analysis), as the server keeps
@@ -41,8 +43,6 @@ import { useMessageStore } from "../../store/messageStore";
  */
 
 const PAGE = 30;
-const SEVERITIES = ["high", "medium", "low"];
-const SEVERITY_COLORS: Record<string, string> = { high: "red", medium: "orange", low: "yellow" };
 // The order the server lists categories in (server/findings.ts); others come after
 const CATEGORY_ORDER = [
   "threat",
@@ -53,12 +53,6 @@ const CATEGORY_ORDER = [
   "sarcasm",
   "other",
 ];
-
-/** A label as the analysis writes it ("direct_insult"), in words. */
-function words(label: string): string {
-  const text = label.replace(/_/g, " ").trim();
-  return text ? text[0].toUpperCase() + text.slice(1) : "Unlabelled";
-}
 
 function when(iso: string | null): string {
   if (!iso) return "No date";
@@ -163,6 +157,8 @@ export function FindingsScreen() {
   const opened = useFindingsStore((state) => state.screenOpen);
   const close = useFindingsStore((state) => state.closeScreen);
   const reader = getArchiveStore().findings;
+  const marksOn = useFindingsStore((state) => state.marksOn);
+  const setMarksOn = useFindingsStore((state) => state.setMarksOn);
 
   const [run, setRun] = useState("");
   const [severities, setSeverities] = useState<string[]>([]);
@@ -268,6 +264,8 @@ export function FindingsScreen() {
       setLoading(false);
       return;
     }
+    // The marks on the conversation behind this screen are read again too
+    useFindingsStore.getState().forgetMarks();
     setRevision((count) => count + 1);
   };
 
@@ -312,6 +310,19 @@ export function FindingsScreen() {
             Read again
           </Button>
         </Group>
+
+        <Switch
+          size="sm"
+          checked={marksOn}
+          onChange={(event) => setMarksOn(event.currentTarget.checked)}
+          label="Mark messages that have a finding"
+          description={
+            marksOn
+              ? "A flag and a coloured line beside each such message. Turn off to see conversations exactly as their app shows them, for a screenshot."
+              : "Off: conversations look exactly as their app shows them, with nothing added."
+          }
+          data-findings-marks-switch
+        />
 
         {error && (
           <Alert icon={<IconAlertCircle size={16} />} color="red" withCloseButton onClose={() => setError(null)}>

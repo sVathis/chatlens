@@ -95,3 +95,93 @@ test("has no Findings button without a server", async ({ page }) => {
   await expect(page.getByText("Upload Your Chat Export")).toBeVisible();
   await expect(page.locator("[data-findings-button]")).toHaveCount(0);
 });
+
+// --- Marks on the messages that have a finding, and their switch ---------------------
+
+const row = (page: Page, messageId: string) => page.locator(`[data-message-id="${messageId}"]`);
+const marks = (page: Page) => page.locator("[data-finding-mark]");
+const marksSwitch = (page: Page) => screen(page).getByRole("switch", { name: "Mark messages that have a finding" });
+
+/**
+ * Where each message on screen is in the list, and its bubble within its row, to the
+ * pixel: by message ID. Not where it is in the window, which scrolling changes.
+ */
+const rowBoxes = (page: Page) =>
+  page.locator(".chatlens-message-row").evaluateAll((rows) =>
+    Object.fromEntries(
+      rows.map((element) => {
+        const bubble = element.firstElementChild!.getBoundingClientRect();
+        const box = element.getBoundingClientRect();
+        return [
+          element.getAttribute("data-message-id") ?? "",
+          [
+            (element.parentElement as HTMLElement).style.top,
+            box.width,
+            box.height,
+            bubble.x - box.x,
+            bubble.y - box.y,
+            bubble.width,
+            bubble.height,
+          ],
+        ];
+      }),
+    ),
+  );
+
+async function openChatWithAlice(page: Page) {
+  await page.goto(`${CHATLENS_E2E_LIBRARY_URL}#conversationId=${encodeURIComponent(VIBER_DIRECT)}`);
+  await expect(row(page, "103")).toBeVisible();
+}
+
+test("marks the messages that have a finding, and says what the analysis said", async ({ page }) => {
+  await openChatWithAlice(page);
+
+  await expect(marks(page)).toHaveCount(2);
+  await expect(row(page, "103").locator("[data-finding-mark]")).toHaveAttribute("data-finding-mark", "high");
+  await expect(row(page, "101").locator("[data-finding-mark]")).toHaveAttribute("data-finding-mark", "low");
+  await expect(row(page, "102").locator("[data-finding-mark]")).toHaveCount(0);
+
+  await row(page, "103").locator("[data-finding-mark]").click();
+  const popover = page.locator("[data-finding-popover]");
+  await expect(popover).toContainText("Threat");
+  await expect(popover).toContainText("Meet at 5pm?");
+  await expect(popover).toContainText("A made-up reason for message 103.");
+});
+
+test("the switch takes every mark away, moves nothing, and stays off", async ({ page }) => {
+  await openChatWithAlice(page);
+  await expect(marks(page)).toHaveCount(2);
+  const marked = await rowBoxes(page);
+
+  await page.locator("[data-findings-button]").click();
+  await expect(marksSwitch(page)).toBeChecked();
+  await screen(page).getByText("Mark messages that have a finding").click();
+  await expect(marksSwitch(page)).not.toBeChecked();
+  await page.keyboard.press("Escape");
+  await expect(screen(page)).toHaveCount(0);
+
+  await expect(marks(page)).toHaveCount(0);
+  await expect(page.locator("[data-finding-line], .chatlens-has-finding")).toHaveCount(0);
+  // The marks took no room: every message is where it was with them
+  const unmarked = await rowBoxes(page);
+  const both = Object.keys(marked).filter((id) => id in unmarked);
+  expect(both).toEqual(expect.arrayContaining(["101", "102", "103"]));
+  for (const id of both) expect(unmarked[id], `message ${id}`).toEqual(marked[id]);
+
+  // Off is kept, and while it is off the server isn't asked about the conversation
+  const asked: string[] = [];
+  page.on("request", (request) => {
+    if (/\/archives\/\d+\/findings/.test(new URL(request.url()).pathname)) asked.push(request.url());
+  });
+  await page.reload();
+  await expect(row(page, "103")).toBeVisible();
+  await page.waitForTimeout(500);
+  await expect(marks(page)).toHaveCount(0);
+  expect(asked).toEqual([]);
+
+  // And on again brings them back
+  await page.locator("[data-findings-button]").click();
+  await screen(page).getByText("Mark messages that have a finding").click();
+  await page.keyboard.press("Escape");
+  await expect(marks(page)).toHaveCount(2);
+});
