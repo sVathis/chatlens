@@ -287,6 +287,11 @@ export interface FindingsFilter {
 export interface FindingsReader {
   list(filter?: FindingsFilter): Promise<FindingsResult>;
   runs(): Promise<FindingRun[]>;
+  /**
+   * The findings about one conversation's messages in one archive, by the ID of the
+   * message as the viewer shows it; the gravest first for each message.
+   */
+  ofConversation(archiveId: string, conversationId: string): Promise<Record<string, Finding[]>>;
   /** Has the server read its findings folder again now. */
   rescan(): Promise<FindingsScan>;
 }

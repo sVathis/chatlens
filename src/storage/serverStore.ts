@@ -6,6 +6,7 @@ import {
   type ArchiveSummary,
   type AvatarBackend,
   type ConversationContents,
+  type Finding,
   type FindingRun,
   type FindingsReader,
   type FindingsResult,
@@ -156,6 +157,12 @@ export class ServerArchiveStore implements ArchiveStore {
       return this.read<FindingsResult>(`findings${asked ? `?${asked}` : ""}`);
     },
     runs: async () => (await this.read<{ runs: FindingRun[] }>("findings/runs")).runs,
+    ofConversation: async (archiveId, conversationId) =>
+      (
+        await this.read<{ findings: Record<string, Finding[]> }>(
+          `archives/${archivePath(archiveId)}/findings?id=${encodeURIComponent(conversationId)}`,
+        )
+      ).findings,
     rescan: () => this.change<FindingsScan>("POST", "findings/scan"),
   };
 

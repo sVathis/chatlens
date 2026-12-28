@@ -127,6 +127,7 @@ function findings(all: Finding[], runs = RUNS) {
         } satisfies FindingsResult;
       },
       runs: async () => state.runs,
+      ofConversation: async () => ({}),
       rescan: async () => {
         state.scans++;
         if (state.scanFails) throw state.scanFails;

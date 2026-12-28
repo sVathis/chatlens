@@ -7,6 +7,7 @@ import { isStorableKey, listAvatars, putAvatar, readAvatar, removeAvatar } from 
 import {
   CONFIDENCES,
   FINDINGS_ORDERS,
+  findingsOfConversation,
   listFindingRuns,
   listFindings,
   scanFindings,
@@ -454,6 +455,14 @@ function handleApi(request: Request, url: URL, library: Library): Response {
     const body =
       conversationId === null ? null : readConversationJson(library, archiveId, conversationId);
     return body === null ? notFound("Conversation") : jsonText(body);
+  }
+
+  // What analyses marked in this conversation's messages, by message ID
+  if (path.length === 3 && path[2] === "findings") {
+    const conversationId = url.searchParams.get("id");
+    return conversationId === null
+      ? notFound("Conversation")
+      : json({ findings: findingsOfConversation(library, archiveId, conversationId) });
   }
 
   if (path.length === 3 && path[2] === "media") {

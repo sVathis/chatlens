@@ -1,6 +1,6 @@
 import type { ChatExport } from "../../model/chat";
 import { getSource } from "../../sources";
-import { ServerArchiveStore } from "../../storage";
+import { ServerArchiveStore, type Finding } from "../../storage";
 
 /**
  * A stand-in for the ChatLens server's API (server/http.ts), answering from exports held
@@ -24,6 +24,8 @@ export interface FakeLibrary {
   breaking: { pattern: RegExp; how: "network" | "body" } | null;
   /** The contact pictures the server keeps, by key. */
   pictures: Map<string, Blob>;
+  /** What analyses marked: by archive ID, then conversation ID, then message ID. None unless set. */
+  findings: Record<string, Record<string, Record<string, Finding[]>>>;
   /** Every request that changes something: its method, path and the headers it came with. */
   changes: { method: string; path: string; headers: Record<string, string> }[];
 }
@@ -126,6 +128,10 @@ export function fakeLibrary(archives: FakeArchive[]): FakeLibrary {
       return json({ messages: conversation.messages, reactions: conversation.reactions });
     }
 
+    if (path[2] === "findings") {
+      return json({ findings: library.findings[path[1]]?.[url.searchParams.get("id") ?? ""] ?? {} });
+    }
+
     if (path[2] === "media") {
       const contents = archive.media?.[url.searchParams.get("key") ?? ""];
       return contents === undefined
@@ -141,6 +147,7 @@ export function fakeLibrary(archives: FakeArchive[]): FakeLibrary {
     delayMs: 0,
     breaking: null,
     pictures: new Map(),
+    findings: {},
     changes: [],
     store: new ServerArchiveStore("/api/", async (input, init) => {
       const url = new URL(input, "http://chatlens.test");
