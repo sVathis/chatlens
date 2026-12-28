@@ -209,6 +209,9 @@ export function FindingsScreen() {
         setResult(listed);
         setFindings(listed.findings);
         setRuns(known);
+        // A run that is gone from the folder can't stay chosen: the list would show
+        // "All analyses" while still asking for it
+        if (run && !known.some((each) => each.run === run)) setRun("");
         if (!category) {
           const seen = Object.keys(listed.byCategory);
           const rank = (name: string) =>
@@ -222,7 +225,7 @@ export function FindingsScreen() {
       .finally(() => {
         if (ticket === reading.current) setLoading(false);
       });
-  }, [opened, reader, filter, category, revision]);
+  }, [opened, reader, filter, run, category, revision]);
 
   const showMore = async () => {
     if (!reader) return;
@@ -260,19 +263,28 @@ export function FindingsScreen() {
             : "Nothing has changed in the findings folder.",
       );
     } catch (reason) {
+      // Not read again: that would clear the error before it is seen, and nothing changed
       setError(failure(reason));
+      setLoading(false);
+      return;
     }
     setRevision((count) => count + 1);
   };
 
-  const openMessage = (finding: Finding) => {
-    if (!finding.conversationId || !finding.messageId) return;
+  const openMessage = async (finding: Finding) => {
+    const { conversationId, messageId, archiveId: wanted } = finding;
+    if (!conversationId || !messageId) return;
     close();
-    // The archive that has the message first, when it isn't the one on screen: the link
-    // is then resolved in it as it opens
+    // The archive that has the message first, when it isn't the one on screen. The link is
+    // followed once it is open: asked for before, it would be looked for in the archive
+    // still on screen, and fail there
     const { archiveId, openArchive } = useMessageStore.getState();
-    if (finding.archiveId && finding.archiveId !== archiveId) void openArchive(finding.archiveId);
-    navigateTo({ conversationId: finding.conversationId, messageId: finding.messageId });
+    if (wanted && wanted !== archiveId) {
+      await openArchive(wanted);
+      // It couldn't be opened (which it says), or another archive was chosen meanwhile
+      if (useMessageStore.getState().archiveId !== wanted) return;
+    }
+    navigateTo({ conversationId, messageId });
   };
 
   if (!reader) return null;
@@ -418,7 +430,7 @@ export function FindingsScreen() {
             )}
 
             {findings.map((finding) => (
-              <FindingCard key={finding.findingId} finding={finding} onOpen={openMessage} />
+              <FindingCard key={finding.findingId} finding={finding} onOpen={(chosen) => void openMessage(chosen)} />
             ))}
 
             {result && findings.length < result.total && (

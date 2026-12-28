@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { FindingsButton, FindingsScreen } from "../components/Layout/FindingsScreen";
 import {
   ServerArchiveStore,
+  getArchiveStore,
   memoryArchives,
   setArchiveStore,
   type ArchiveStore,
@@ -78,6 +79,7 @@ function findings(all: Finding[], runs = RUNS) {
     scans: 0,
     scan: { available: true, imported: ["viber-analysis-2"], unchanged: 2, removed: [], problems: [] } as FindingsScan,
     fails: null as Error | null,
+    scanFails: null as Error | null,
     opened: [] as string[],
   };
   const archive: ArchiveSummary = { id: "1", source: "viber", ownerId: "owner", exportedAt: "", label: "Viber" };
@@ -86,7 +88,12 @@ function findings(all: Finding[], runs = RUNS) {
     listArchives: async () => [archive, { ...archive, id: "2", source: "skype", label: "Skype" }],
     openArchive: async (archiveId) => {
       state.opened.push(archiveId);
-      return { archive: { ...archive, id: archiveId }, people: {}, conversations: [] };
+      // Only the second archive has the chat the findings are about
+      const conversations =
+        archiveId === "2"
+          ? [{ id: "viber:10", title: "Alice Example", lastActivity: "2023-11-14T22:13:20.000Z", messageCount: 2, preview: "" }]
+          : [];
+      return { archive: { ...archive, id: archiveId }, people: {}, conversations };
     },
     loadConversation: async () => ({ messages: [] }),
     media: () => undefined,
@@ -122,6 +129,7 @@ function findings(all: Finding[], runs = RUNS) {
       runs: async () => state.runs,
       rescan: async () => {
         state.scans++;
+        if (state.scanFails) throw state.scanFails;
         return state.scan;
       },
     },
@@ -327,13 +335,77 @@ describe("the Findings screen", () => {
     state.opened.length = 0;
     await open();
     await waitFor(() => cards().length === 1, "the finding");
+    // The link isn't looked for in the archive on screen, which doesn't have the chat
+    const failedHere: string[] = [];
+    const unsubscribe = useMessageStore.subscribe((now) => {
+      if (now.archiveId === "1" && now.navigationError) failedHere.push(now.navigationError.kind);
+    });
+
+    try {
+      cards()[0].querySelector<HTMLElement>("[data-finding-open]")!.click();
+      await waitFor(() => screen() === null, "the screen to close");
+      await waitFor(() => useMessageStore.getState().archiveId === "2", "the other archive");
+      await waitFor(() => useMessageStore.getState().requestedDeepLink !== null, "the link");
+      expect(state.opened).toEqual(["2"]);
+      expect(useMessageStore.getState().requestedDeepLink).toEqual({ conversationId: "viber:10", messageId: "101" });
+      expect(useMessageStore.getState().selectedConversationId).toBe("viber:10");
+      expect(window.location.hash).toBe("#conversationId=viber%3A10&messageId=101");
+      expect(failedHere).toEqual([]);
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it("doesn't follow the link when the message's archive can't be opened", async () => {
+    findings([finding(1, { archiveId: "2" })]);
+    await useMessageStore.getState().openArchive("1");
+    await open();
+    await waitFor(() => cards().length === 1, "the finding");
+    const store = getArchiveStore();
+    store.openArchive = async () => {
+      throw new Error("The library no longer has this.");
+    };
 
     cards()[0].querySelector<HTMLElement>("[data-finding-open]")!.click();
-    await waitFor(() => screen() === null, "the screen to close");
-    expect(state.opened).toEqual(["2"]);
-    expect(useMessageStore.getState().requestedDeepLink).toEqual({ conversationId: "viber:10", messageId: "101" });
-    expect(window.location.hash).toBe("#conversationId=viber%3A10&messageId=101");
-    await waitFor(() => useMessageStore.getState().archiveId === "2", "the other archive");
+    await waitFor(() => useMessageStore.getState().archiveError !== null, "the archive's error");
+    await sleep(30);
+    expect(useMessageStore.getState().archiveId).toBe("1");
+    expect(useMessageStore.getState().requestedDeepLink).toBeNull();
+    expect(useMessageStore.getState().navigationError).toBeNull();
+    expect(window.location.hash).toBe("");
+  });
+
+  it("keeps the error when the folder can't be read again", async () => {
+    const state = findings([finding(1)]);
+    await open();
+    await waitFor(() => cards().length === 1, "the finding");
+    const asked = state.asked.length;
+
+    state.scanFails = new Error("The findings couldn't be read. Nothing was changed.");
+    screen()!.querySelector<HTMLElement>("[data-findings-rescan]")!.click();
+    await waitFor(() => screen()!.textContent!.includes("Nothing was changed"), "the error");
+    await sleep(50);
+    expect(screen()!.textContent).toContain("Nothing was changed");
+    expect(screen()!.querySelector("[data-findings-scanned]")).toBeNull();
+    expect(state.asked.length).toBe(asked);
+    expect(screen()!.querySelector<HTMLButtonElement>("[data-findings-rescan]")!.disabled).toBe(false);
+  });
+
+  it("lets go of an analysis that is gone from the folder", async () => {
+    const state = findings([finding(1), finding(2, { run: "skype-analysis-1" })]);
+    await open();
+    await waitFor(() => cards().length === 2, "the findings");
+    choose("[data-findings-run]", "skype-analysis-1");
+    await waitFor(() => shownIds().join() === "2", "the run's findings");
+
+    // Its folder is removed, and the folder read again
+    state.all = [finding(1)];
+    state.runs = [RUNS[0]];
+    state.scan = { available: true, imported: [], unchanged: 1, removed: ["skype-analysis-1"], problems: [] };
+    screen()!.querySelector<HTMLElement>("[data-findings-rescan]")!.click();
+    await waitFor(() => shownIds().join() === "1", "every run's findings");
+    expect(lastAsked(state).run).toBeUndefined();
+    expect(screen()!.querySelector<HTMLSelectElement>("select[data-findings-run], [data-findings-run] select")!.value).toBe("");
   });
 
   it("stays in the archive on screen when that is where the message is", async () => {
