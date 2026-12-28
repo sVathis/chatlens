@@ -185,3 +185,52 @@ test("the switch takes every mark away, moves nothing, and stays off", async ({ 
   await page.keyboard.press("Escape");
   await expect(marks(page)).toHaveCount(2);
 });
+
+/**
+ * For each mark on screen: whether it and its line lie in its row's gutters, clear of the
+ * box the look draws the message in (its row's content box), however wide the bubble.
+ */
+const marksClearOfMessages = (page: Page) =>
+  page.locator(".chatlens-has-finding").evaluateAll((rows) =>
+    rows.map((row) => {
+      const look = row.firstElementChild as HTMLElement;
+      const style = getComputedStyle(look);
+      const box = look.getBoundingClientRect();
+      const content = {
+        left: box.left + parseFloat(style.paddingLeft),
+        right: box.right - parseFloat(style.paddingRight),
+      };
+      const rowBox = row.getBoundingClientRect();
+      const clear = (element: Element | null) => {
+        if (!element) return "missing";
+        const { left, right } = element.getBoundingClientRect();
+        if (left < rowBox.left || right > rowBox.right) return "outside the row";
+        return right <= content.left || left >= content.right ? "clear" : "over the message";
+      };
+      return {
+        id: row.getAttribute("data-message-id"),
+        flag: clear(row.querySelector("[data-finding-mark]")),
+        line: clear(row.querySelector("[data-finding-line]")),
+      };
+    }),
+  );
+
+test("lays the marks beside the messages, never over them, in every look", async ({ page }) => {
+  // The Viber look, with Alice's message and the owner's own
+  await openChatWithAlice(page);
+  await expect(marks(page)).toHaveCount(2);
+  for (const mark of await marksClearOfMessages(page)) {
+    expect(mark, `message ${mark.id}`).toMatchObject({ flag: "clear", line: "clear" });
+  }
+
+  // The Skype look, whose bubbles may be as wide as the row
+  await page.locator("[data-findings-button]").click();
+  await card(page, SKYPE_MESSAGE).locator("[data-finding-open]").click();
+  await expect(linkedMessage(page, SKYPE_MESSAGE)).toBeVisible();
+  await expect(row(page, SKYPE_MESSAGE).locator("[data-finding-mark]")).toHaveCount(1);
+  const skype = await marksClearOfMessages(page);
+  expect(skype.map((mark) => mark.id)).toContain(SKYPE_MESSAGE);
+  for (const mark of skype) {
+    expect(mark, `message ${mark.id}`).toMatchObject({ flag: "clear", line: "clear" });
+  }
+});

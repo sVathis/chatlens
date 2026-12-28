@@ -121,9 +121,9 @@ describe("marks on messages that have a finding", () => {
     expect(mark("101")).toBeNull();
     // A line down the bubble's side, the flag at the other: right for the owner's own
     expect(row("103")!.querySelector<HTMLElement>("[data-finding-line]")!.style.left).toBe("0px");
-    expect(mark("103")!.style.right).toBe("8px");
+    expect(mark("103")!.style.right).toBe("0px");
     expect(row("102")!.querySelector<HTMLElement>("[data-finding-line]")!.style.right).toBe("0px");
-    expect(mark("102")!.style.left).toBe("8px");
+    expect(mark("102")!.style.left).toBe("0px");
   });
 
   it("says what the analysis said when a mark is opened, as text", async () => {

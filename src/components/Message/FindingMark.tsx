@@ -51,10 +51,18 @@ function FindingDetails({ finding }: { finding: Finding }) {
 }
 
 /**
+ * What every look leaves free at each side of a message row, whatever the message: the
+ * padding of its row (16px in MessageBubble and SkypeMessageBubble, 18px in
+ * ViberMessageBubble). The mark stays inside it, so it covers nothing a look draws, even a
+ * bubble as wide as the row (a Skype message, a picture).
+ */
+export const ROW_GUTTER = 16;
+
+/**
  * Marks a message that has findings: a thin line down the bubble's side of the row and a
- * flag at the other side, which opens what the analysis said. Both are laid over the row
- * and take no room, so the messages are where they would be without them. `findings` has
- * the gravest first, which colours the mark.
+ * flag at the other side, which opens what the analysis said. Both are laid over the row,
+ * in its gutters, and take no room, so the messages are where they would be without them
+ * and nothing of them is covered. `findings` has the gravest first, which colours the mark.
  */
 export function FindingMark({ findings, bubbleOnRight }: { findings: Finding[]; bubbleOnRight: boolean }) {
   const color = `var(--mantine-color-${severityColor(findings[0].severity)}-6)`;
@@ -82,7 +90,8 @@ export function FindingMark({ findings, bubbleOnRight }: { findings: Finding[]; 
         <Popover.Target>
           <ActionIcon
             variant="subtle"
-            size="sm"
+            // No bigger than the gutter it sits in
+            size={ROW_GUTTER}
             aria-label={label}
             title={label}
             data-finding-mark={findings[0].severity}
@@ -90,12 +99,12 @@ export function FindingMark({ findings, bubbleOnRight }: { findings: Finding[]; 
             style={{
               position: "absolute",
               top: 4,
-              [bubbleOnRight ? "left" : "right"]: 8,
+              [bubbleOnRight ? "left" : "right"]: 0,
               color,
               zIndex: 1,
             }}
           >
-            <IconFlagFilled size={14} />
+            <IconFlagFilled size={12} />
           </ActionIcon>
         </Popover.Target>
         <Popover.Dropdown style={{ maxHeight: "60vh", overflowY: "auto" }} data-finding-popover>
