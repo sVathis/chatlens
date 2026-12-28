@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { basename, join, relative, resolve, sep } from "node:path";
 import { CONVERSATION_ID_PARAM } from "../src/constants/deepLink";
+import type { Finding, FindingRun, FindingsOrder, FindingsResult, FindingsScan } from "../src/storage/types";
 import type { Library } from "./library";
 import { behind, comparable, linkTo } from "./search";
 
@@ -233,19 +234,6 @@ function conversationOfSummary(bytes: Buffer | null): string {
   } catch {
     return "";
   }
-}
-
-export interface FindingsScan {
-  /** False when there is no findings folder to read (or it is empty): nothing was looked at or changed. */
-  available: boolean;
-  /** Runs read for the first time, or again because their file changed. */
-  imported: string[];
-  /** Runs kept as they were. */
-  unchanged: number;
-  /** Runs removed because their file is gone from the folder. */
-  removed: string[];
-  /** Runs that couldn't be read, and why. What was kept of them before is left alone. */
-  problems: { run: string; problem: string }[];
 }
 
 /**
@@ -546,47 +534,8 @@ export interface FindingsParams {
   offset?: number;
 }
 
-export type FindingsOrder = "severity" | "newest" | "oldest";
+export type { Finding, FindingRun, FindingsOrder, FindingsResult, FindingsScan };
 export const FINDINGS_ORDERS: FindingsOrder[] = ["severity", "newest", "oldest"];
-
-export interface Finding {
-  findingId: string;
-  /** The analysis run it comes from. */
-  run: string;
-  source: string;
-  category: string;
-  severity: string;
-  confidence: string;
-  /** The words of the message the finding is about, as the message has them. */
-  quote: string;
-  /** The analysis' reason, and what it says may speak against it. Its opinion, not fact. */
-  reason: string;
-  caveat: string;
-  timestamp: string | null;
-  senderName: string | null;
-  /** Whether the library has the message. The fields below are null when it doesn't. */
-  inLibrary: boolean;
-  archiveId: string | null;
-  personKey: string | null;
-  isOwner: boolean | null;
-  conversationId: string | null;
-  conversationTitle: string | null;
-  messageId: string | null;
-  /** The hash that opens the message in ChatLens. */
-  link: string | null;
-}
-
-export interface FindingsResult {
-  /** How many findings match in all, and how they divide. */
-  total: number;
-  bySeverity: Record<string, number>;
-  byCategory: Record<string, number>;
-  findings: Finding[];
-  /** How many analysis runs the library holds: 0 means there are no findings to ask about. */
-  runs: number;
-  /** True while some archive is still being indexed: its messages may not be found yet. */
-  indexing: boolean;
-}
 
 export const DEFAULT_FINDINGS_LIMIT = 30;
 export const MAX_FINDINGS_LIMIT = 200;
@@ -729,20 +678,6 @@ export function listFindings(library: Library, params: FindingsParams = {}): Fin
     runs: (db.query("SELECT count(*) AS n FROM finding_runs").get() as { n: number }).n,
     indexing: behind(db).length > 0,
   };
-}
-
-export interface FindingRun {
-  /** Its name: its folder within the findings folder. What `run` takes. */
-  run: string;
-  /** The sources its findings are about. */
-  sources: string[];
-  findings: number;
-  bySeverity: Record<string, number>;
-  /** The conversations its findings are about, where they say. */
-  conversationIds: string[];
-  /** When its file was last changed, and when ChatLens read it. */
-  modifiedAt: string;
-  importedAt: string;
 }
 
 /** The analysis runs the library holds, by name. */

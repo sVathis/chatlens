@@ -6,6 +6,7 @@ import { ConversationList } from "../Conversation/ConversationList";
 import { useConversations } from "../../store/messageStore";
 import { useLook } from "../../look";
 import { ArchivePicker, LibraryButton } from "./LibraryStart";
+import { FindingsButton } from "./FindingsScreen";
 
 interface SidebarProps {
 	navbarCollapsed: boolean;
@@ -32,6 +33,7 @@ export function Sidebar({ navbarCollapsed, toggleNavbar }: SidebarProps) {
 				</Text>
 				<Group gap="xs">
 					<LibraryButton />
+					<FindingsButton />
 					<Anchor
 						href="https://github.com/thongtech/skypelens"
 						target="_blank"

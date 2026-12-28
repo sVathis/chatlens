@@ -193,6 +193,104 @@ export interface LibraryManager {
   removeArchive(archiveId: string): Promise<void>;
 }
 
+/**
+ * A finding: what an analysis made outside ChatLens (chatlens-analysis) says about one
+ * message. The labels and the reason are that analysis' own: an opinion for a person to
+ * check against the message, not a fact.
+ */
+export interface Finding {
+  findingId: string;
+  /** The analysis run it comes from. */
+  run: string;
+  source: string;
+  category: string;
+  severity: string;
+  confidence: string;
+  /** The words of the message the finding is about, as the message has them. */
+  quote: string;
+  /** The analysis' reason, and what it says may speak against it. Its opinion, not fact. */
+  reason: string;
+  caveat: string;
+  timestamp: string | null;
+  senderName: string | null;
+  /** Whether the library has the message. The fields below are null when it doesn't. */
+  inLibrary: boolean;
+  archiveId: string | null;
+  personKey: string | null;
+  isOwner: boolean | null;
+  conversationId: string | null;
+  conversationTitle: string | null;
+  messageId: string | null;
+  /** The hash that opens the message in ChatLens. */
+  link: string | null;
+}
+
+export interface FindingsResult {
+  /** How many findings match in all, and how they divide. */
+  total: number;
+  bySeverity: Record<string, number>;
+  byCategory: Record<string, number>;
+  findings: Finding[];
+  /** How many analysis runs the library holds: 0 means there are no findings to ask about. */
+  runs: number;
+  /** True while some archive is still being indexed: its messages may not be found yet. */
+  indexing: boolean;
+}
+
+/** One analysis: a findings.json in the server's findings folder. */
+export interface FindingRun {
+  /** Its name: its folder within the findings folder. What `run` takes. */
+  run: string;
+  /** The sources its findings are about. */
+  sources: string[];
+  findings: number;
+  bySeverity: Record<string, number>;
+  /** The conversations its findings are about, where they say. */
+  conversationIds: string[];
+  /** When its file was last changed, and when ChatLens read it. */
+  modifiedAt: string;
+  importedAt: string;
+}
+
+/** What reading the findings folder again did. */
+export interface FindingsScan {
+  /** False when there is no findings folder to read (or it is empty): nothing was looked at or changed. */
+  available: boolean;
+  /** Runs read for the first time, or again because their file changed. */
+  imported: string[];
+  /** Runs kept as they were. */
+  unchanged: number;
+  /** Runs removed because their file is gone from the folder. */
+  removed: string[];
+  /** Runs that couldn't be read, and why. What was kept of them before is left alone. */
+  problems: { run: string; problem: string }[];
+}
+
+export type FindingsOrder = "severity" | "newest" | "oldest";
+
+/** Which findings to list. Every limit is optional. */
+export interface FindingsFilter {
+  /** Only this analysis run (FindingRun.run). */
+  run?: string;
+  severities?: string[];
+  categories?: string[];
+  /** true: only about the owner's own messages; false: only about other people's. */
+  mine?: boolean;
+  /** Words to find in the quote or the reason. */
+  query?: string;
+  order?: FindingsOrder;
+  limit?: number;
+  offset?: number;
+}
+
+/** Reading the findings a library keeps. Only a backend with a server has them. */
+export interface FindingsReader {
+  list(filter?: FindingsFilter): Promise<FindingsResult>;
+  runs(): Promise<FindingRun[]>;
+  /** Has the server read its findings folder again now. */
+  rescan(): Promise<FindingsScan>;
+}
+
 /** Which archives to list. `messageId` only counts together with `conversationId`. */
 export interface ArchiveFilter {
   conversationId?: string;
@@ -224,6 +322,9 @@ export interface ArchiveStore {
 
   /** Importing into and removing from the library, where there is one to manage. */
   library?: LibraryManager;
+
+  /** The findings of analyses, where the backend keeps any. */
+  findings?: FindingsReader;
 
   avatars: AvatarBackend;
 }
