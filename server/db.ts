@@ -239,6 +239,12 @@ const MIGRATIONS: string[] = [
   -- A message by its ID alone, which is how a finding names it
   CREATE INDEX message_index_by_message ON message_index (message_id, conversation_id);
   `,
+  `
+  -- A run's summary.json says which conversation it was about, so a change to it is a
+  -- change to the run: its size and time as they were when read, '' when it had none.
+  -- A run kept before this has '' and is read again once if it has a summary.
+  ALTER TABLE finding_runs ADD COLUMN summary_stamp TEXT NOT NULL DEFAULT '';
+  `,
 ];
 
 /** Opens (and, the first time, creates) the database in a data folder. */

@@ -58,34 +58,70 @@ interface RunFile {
   dir: string;
   sizeBytes: number;
   modifiedAt: string;
+  /** Its summary.json's size and time, or "" when it has none: a change to it is a change to the run. */
+  summaryStamp: string;
 }
 
-function findRuns(root: string): RunFile[] {
-  const found: RunFile[] = [];
+interface FoundRuns {
+  runs: RunFile[];
+  /**
+   * Folders (as RunFile.path) that couldn't be looked into. What lies inside them isn't
+   * known, so the runs kept from there are not taken for gone.
+   */
+  unreadable: string[];
+}
+
+/** Whether an error says that the thing isn't there, rather than that it couldn't be read. */
+const isMissing = (error: unknown) => {
+  const code = (error as NodeJS.ErrnoException | null)?.code;
+  return code === "ENOENT" || code === "ENOTDIR";
+};
+
+/** A file's size and time when it is a plain file, else "". */
+function stampOf(file: string): string {
+  try {
+    const stat = lstatSync(file);
+    return stat.isFile() ? `${stat.size}:${stat.mtime.toISOString()}` : "";
+  } catch {
+    return "";
+  }
+}
+
+function findRuns(root: string): FoundRuns {
+  const runs: RunFile[] = [];
+  const unreadable: string[] = [];
+  const pathOf = (dir: string) => relative(root, dir).split(sep).join("/");
   const visit = (dir: string, depth: number) => {
     try {
       // The file itself, not what a link by its name points at
       const stat = lstatSync(join(dir, FINDINGS_FILE));
       if (stat.isFile()) {
-        const path = relative(root, dir).split(sep).join("/");
-        found.push({
+        const path = pathOf(dir);
+        runs.push({
           path,
           name: path === "" ? basename(root) : path,
           dir,
           sizeBytes: stat.size,
           modifiedAt: stat.mtime.toISOString(),
+          summaryStamp: stampOf(join(dir, SUMMARY_FILE)),
         });
         // A run's own folders (its batches) aren't looked into for more runs
         return;
       }
-    } catch {
-      // No findings here
+    } catch (error) {
+      // No findings here, unless the folder couldn't be read to tell
+      if (!isMissing(error)) {
+        unreadable.push(pathOf(dir));
+        return;
+      }
     }
     if (depth >= MAX_DEPTH) return;
     let entries;
     try {
       entries = readdirSync(dir, { withFileTypes: true });
-    } catch {
+    } catch (error) {
+      // A folder that went away has no runs; one that can't be read may still have some
+      if (!isMissing(error)) unreadable.push(pathOf(dir));
       return;
     }
     // Real folders only: a link could lead out of the findings folder
@@ -94,8 +130,12 @@ function findRuns(root: string): RunFile[] {
     }
   };
   visit(root, 0);
-  return found.sort((a, b) => a.path.localeCompare(b.path));
+  return { runs: runs.sort((a, b) => a.path.localeCompare(b.path)), unreadable };
 }
+
+/** Whether a run's path is a folder that couldn't be read, or inside one. */
+const isWithin = (path: string, folders: string[]) =>
+  folders.some((folder) => folder === "" || path === folder || path.startsWith(`${folder}/`));
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -184,9 +224,8 @@ function readRunFile(realRoot: string, dir: string, name: string): Buffer | null
   }
 }
 
-/** The conversation a run's summary says it was about, or "". */
-function conversationOfRun(realRoot: string, dir: string): string {
-  const bytes = readRunFile(realRoot, dir, SUMMARY_FILE);
+/** The conversation a run's summary (its summary.json, as read) says it was about, or "". */
+function conversationOfSummary(bytes: Buffer | null): string {
   if (!bytes) return "";
   try {
     const summary: unknown = JSON.parse(bytes.toString("utf8"));
@@ -197,7 +236,7 @@ function conversationOfRun(realRoot: string, dir: string): string {
 }
 
 export interface FindingsScan {
-  /** False when there is no findings folder to read: nothing was looked at or changed. */
+  /** False when there is no findings folder to read (or it is empty): nothing was looked at or changed. */
   available: boolean;
   /** Runs read for the first time, or again because their file changed. */
   imported: string[];
@@ -211,9 +250,11 @@ export interface FindingsScan {
 
 /**
  * Brings the library in step with the findings folder: reads the runs that are new or
- * changed, and removes those whose file is gone. Nothing is ever written to the folder.
- * It takes its turn among the changes to the library. With no folder (none given, or it
- * isn't there right now) nothing is changed.
+ * changed (their findings.json or their summary.json), and removes those whose file is
+ * gone. Nothing is ever written to the folder. It takes its turn among the changes to the
+ * library. With no folder (none given, it isn't there right now, or it is empty, which is
+ * how a drive that isn't mounted looks) nothing is changed, and neither is what was kept
+ * from a folder inside it that couldn't be read.
  */
 export function scanFindings(library: Library, root: string | undefined): Promise<FindingsScan> {
   return library.exclusive(() => {
@@ -223,23 +264,28 @@ export function scanFindings(library: Library, root: string | undefined): Promis
     try {
       realRoot = realpathSync(resolve(root));
       if (!lstatSync(realRoot).isDirectory()) return scan;
-      // Listed here, so a folder that can't be read counts as not there
-      readdirSync(realRoot);
+      // Listed here, so a folder that can't be read counts as not there. So does an empty
+      // one: a mount point with no drive in it (or one Docker made in its place) is empty,
+      // and must not look like "every run was deleted".
+      if (readdirSync(realRoot).length === 0) return scan;
     } catch {
       return scan;
     }
     scan.available = true;
 
     const { db } = library;
-    const runs = findRuns(realRoot);
+    const { runs, unreadable } = findRuns(realRoot);
     const kept = new Map(
       (
-        db.query("SELECT id, path, name, size_bytes, modified_at, file_hash FROM finding_runs").all() as {
+        db
+          .query("SELECT id, path, name, size_bytes, modified_at, summary_stamp, file_hash FROM finding_runs")
+          .all() as {
           id: number;
           path: string;
           name: string;
           size_bytes: number;
           modified_at: string;
+          summary_stamp: string;
           file_hash: string;
         }[]
       ).map((row) => [row.path, row]),
@@ -248,7 +294,12 @@ export function scanFindings(library: Library, root: string | undefined): Promis
     for (const run of runs) {
       const before = kept.get(run.path);
       kept.delete(run.path);
-      if (before && before.size_bytes === run.sizeBytes && before.modified_at === run.modifiedAt) {
+      if (
+        before &&
+        before.size_bytes === run.sizeBytes &&
+        before.modified_at === run.modifiedAt &&
+        before.summary_stamp === run.summaryStamp
+      ) {
         scan.unchanged++;
         continue;
       }
@@ -261,12 +312,17 @@ export function scanFindings(library: Library, root: string | undefined): Promis
         scan.problems.push({ run: run.name, problem: "The findings file couldn't be read." });
         continue;
       }
-      const hash = createHash("sha256").update(bytes).digest("hex");
+      // The summary says which conversation the run was about, so it is part of the run
+      const summary = readRunFile(realRoot, run.dir, SUMMARY_FILE);
+      const hasher = createHash("sha256").update(bytes);
+      if (summary) hasher.update(`\0${SUMMARY_FILE}\0`).update(summary);
+      const hash = hasher.digest("hex");
       if (before && before.file_hash === hash) {
         // Touched, not changed
-        db.query("UPDATE finding_runs SET size_bytes = ?, modified_at = ? WHERE id = ?").run(
+        db.query("UPDATE finding_runs SET size_bytes = ?, modified_at = ?, summary_stamp = ? WHERE id = ?").run(
           run.sizeBytes,
           run.modifiedAt,
+          run.summaryStamp,
           before.id,
         );
         scan.unchanged++;
@@ -286,7 +342,7 @@ export function scanFindings(library: Library, root: string | undefined): Promis
       if (items.length > MAX_RUN_FINDINGS) {
         scan.problems.push({ run: run.name, problem: `Only the first ${MAX_RUN_FINDINGS} findings were read.` });
       }
-      const runConversation = conversationOfRun(realRoot, run.dir);
+      const runConversation = conversationOfSummary(summary);
       const findings = (items as Record<string, unknown>[])
         .slice(0, MAX_RUN_FINDINGS)
         .map((item) => parseFinding(item, runConversation));
@@ -298,15 +354,17 @@ export function scanFindings(library: Library, root: string | undefined): Promis
           runId = before.id;
           db.query("DELETE FROM findings WHERE run_id = ?").run(runId);
           db.query(
-            "UPDATE finding_runs SET name = ?, size_bytes = ?, modified_at = ?, file_hash = ?, imported_at = ? WHERE id = ?",
-          ).run(run.name, run.sizeBytes, run.modifiedAt, hash, now, runId);
+            `UPDATE finding_runs SET name = ?, size_bytes = ?, modified_at = ?, summary_stamp = ?, file_hash = ?,
+                                     imported_at = ? WHERE id = ?`,
+          ).run(run.name, run.sizeBytes, run.modifiedAt, run.summaryStamp, hash, now, runId);
         } else {
           runId = Number(
             db
               .query(
-                "INSERT INTO finding_runs (path, name, size_bytes, modified_at, file_hash, imported_at) VALUES (?, ?, ?, ?, ?, ?)",
+                `INSERT INTO finding_runs (path, name, size_bytes, modified_at, summary_stamp, file_hash, imported_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?)`,
               )
-              .run(run.path, run.name, run.sizeBytes, run.modifiedAt, hash, now).lastInsertRowid,
+              .run(run.path, run.name, run.sizeBytes, run.modifiedAt, run.summaryStamp, hash, now).lastInsertRowid,
           );
         }
         const add = db.query(
@@ -336,8 +394,17 @@ export function scanFindings(library: Library, root: string | undefined): Promis
       scan.imported.push(run.name);
     }
 
-    // What is left was read from a file that is no longer there
+    for (const folder of unreadable) {
+      scan.problems.push({
+        run: folder === "" ? basename(realRoot) : folder,
+        problem: "This folder couldn't be read: the runs kept from it are left as they were.",
+      });
+    }
+
+    // What is left was read from a file that is no longer there, unless it was in a folder
+    // that couldn't be looked into
     for (const gone of kept.values()) {
+      if (isWithin(gone.path, unreadable)) continue;
       db.query("DELETE FROM finding_runs WHERE id = ?").run(gone.id);
       scan.removed.push(gone.name);
     }
@@ -368,8 +435,29 @@ interface MatchRow {
 }
 
 /**
+ * The messages already looked up, per connection, for as long as nothing in the database
+ * has changed. Every request lists all the findings that match its labels, so without
+ * this each one would look up every finding's message again. `stamp` changes with any
+ * write: this connection's own (total_changes) or another's (data_version), such as the
+ * server's while the MCP endpoint reads through a connection of its own.
+ */
+const looked = new WeakMap<Database, { stamp: string; found: Map<string, Match | null> }>();
+
+function lookedUp(db: Database): Map<string, Match | null> {
+  const [[version]] = db.query("PRAGMA data_version").values() as [[number]];
+  const [[changes]] = db.query("SELECT total_changes()").values() as [[number]];
+  const stamp = `${version}:${changes}`;
+  const cached = looked.get(db);
+  if (cached && cached.stamp === stamp) return cached.found;
+  const found = new Map<string, Match | null>();
+  looked.set(db, { stamp, found });
+  return found;
+}
+
+/**
  * Finds a finding's message among the archives of its source: the most recently changed
- * archive that has it, or only `archiveId` when given. Each message is looked up once.
+ * archive that has it, or only `archiveId` when given. Each message is looked up once
+ * until the library changes.
  */
 function matcher(db: Database, archiveId: number | undefined) {
   const only = archiveId ?? null;
@@ -394,10 +482,10 @@ function matcher(db: Database, archiveId: number | undefined) {
      WHERE mi.message_id = ?2 AND a.state = 'ready' AND a.source = ?1 AND (?3 IS NULL OR a.id = ?3) LIMIT 2`,
   );
 
-  const found = new Map<string, Match | null>();
+  const found = lookedUp(db);
   return (source: string, conversationId: string | null, messageId: string | null): Match | null => {
     if (messageId === null) return null;
-    const key = JSON.stringify([source, conversationId, messageId]);
+    const key = JSON.stringify([only, source, conversationId, messageId]);
     const known = found.get(key);
     if (known !== undefined) return known;
 

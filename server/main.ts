@@ -91,7 +91,7 @@ const sayFindings = (scan: FindingsScan) => {
     console.log(
       scan.available
         ? `Findings folder: ${findingsDir}`
-        : `The findings folder isn't there (${findingsDir}): the findings already read are kept.`,
+        : `The findings folder isn't there or is empty (${findingsDir}): the findings already read are kept.`,
     );
   }
   const said = (count: number, what: string) => (count > 0 ? [`${count} run${count === 1 ? "" : "s"} ${what}`] : []);

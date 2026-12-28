@@ -65,7 +65,9 @@ services:
           create_host_path: false
       # Findings of analyses made outside ChatLens (chatlens-analysis), read-only: each
       # run a folder with a findings.json. This one is optional, so an empty folder is
-      # made when there is none. Findings quote messages: keep them as private as exports.
+      # made when there is none. ChatLens takes an empty folder for one that isn't there
+      # (a drive not mounted) and keeps the findings it already read. Findings quote
+      # messages: keep them as private as exports.
       - type: bind
         source: "${CHATLENS_FINDINGS:-./exports/findings}"
         target: /findings

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { mkdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { Database } from "bun:sqlite";
+import { chmodSync, mkdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { CONVERSATION_ID, messageIdFor } from "../../src/__tests__/fixtures/syntheticExport";
 import viberSample from "../../src/__tests__/fixtures/viberSample.json";
@@ -190,6 +191,36 @@ describe("reading the findings folder", () => {
     expect(await scan()).toEqual(empty);
     expect(await scanFindings(library, undefined)).toEqual(empty);
     expect(listFindingRuns(library)).toHaveLength(1);
+
+    // Nor an empty folder where the drive should be, as Docker makes when it isn't mounted
+    mkdirSync(findingsDir);
+    expect(await scan()).toEqual(empty);
+    expect(listFindingRuns(library)).toHaveLength(1);
+  });
+
+  it("keeps the runs in a folder it can't look into", async () => {
+    writeRun("viber/analysis-1", [viberFinding(101, 1700000000000)]);
+    writeRun("viber-analysis-2", [viberFinding(103, 1700000120000)]);
+    await scan();
+    expect(listFindingRuns(library)).toHaveLength(2);
+
+    const locked = join(findingsDir, "viber");
+    chmodSync(locked, 0o000);
+    try {
+      const result = await scan();
+      expect(result.removed).toEqual([]);
+      // Whoever may read anything (root) reads it after all, and then nothing is wrong
+      if (process.getuid?.() !== 0) {
+        expect(result.problems).toEqual([{ run: "viber", problem: expect.stringContaining("couldn't be read") }]);
+      }
+      expect(listFindingRuns(library).map((run) => run.run)).toEqual(["viber-analysis-2", "viber/analysis-1"]);
+    } finally {
+      chmodSync(locked, 0o755);
+    }
+
+    // A folder that is really gone takes its runs with it
+    rmSync(locked, { recursive: true });
+    expect(await scan()).toMatchObject({ removed: ["viber/analysis-1"], problems: [] });
   });
 
   it("keeps what it had of a run whose file can't be read as findings", async () => {
@@ -381,6 +412,39 @@ describe("findings and the library's messages", () => {
     await scan();
 
     expect(listFindings(library).findings[0]).toMatchObject({ inLibrary: true, conversationId: VIBER_DIRECT });
+  });
+
+  it("reads a run again when its summary comes after its findings", async () => {
+    await store(library, viberExport(), "Viber");
+    const dir = writeRun("viber-analysis-1", [bareViberFinding(101, 1700000000000)]);
+    await scan();
+    expect(listFindings(library).findings[0]).toMatchObject({ inLibrary: false, conversationId: null });
+
+    writeFileSync(join(dir, "summary.json"), JSON.stringify({ conversation_id: VIBER_DIRECT, complete: true }));
+    expect(await scan()).toMatchObject({ imported: ["viber-analysis-1"] });
+    expect(listFindings(library).findings[0]).toMatchObject({ inLibrary: true, conversationId: VIBER_DIRECT });
+
+    // Touched, not changed: not read again
+    utimesSync(join(dir, "summary.json"), new Date(), new Date(Date.now() + 5000));
+    expect(await scan()).toMatchObject({ imported: [], unchanged: 1 });
+  });
+
+  it("finds a message that comes after a first look, through another connection too", async () => {
+    writeRun("viber-analysis-1", [viberFinding(101, 1700000000000)]);
+    await scan();
+    // As the MCP endpoint reads: a read-only connection of its own
+    const db = new Database(library.db.filename, { readonly: true, strict: true });
+    try {
+      const reader = { ...library, db };
+      expect(listFindings(reader).findings[0].inLibrary).toBe(false);
+      expect(listFindings(library).findings[0].inLibrary).toBe(false);
+
+      await store(library, viberExport(), "Viber");
+      expect(listFindings(library).findings[0].inLibrary).toBe(true);
+      expect(listFindings(reader).findings[0].inLibrary).toBe(true);
+    } finally {
+      db.close();
+    }
   });
 
   it("reads the gravest first, and limits by label, words, time, run and archive", async () => {
