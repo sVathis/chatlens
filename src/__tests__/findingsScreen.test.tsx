@@ -167,7 +167,7 @@ afterAll(() => uninstallLayout());
 beforeEach(() => {
   useMessageStore.setState(initialState, true);
   useLibraryStore.setState(initialLibrary, true);
-  useFindingsStore.setState({ screenOpen: false });
+  useFindingsStore.setState({ screenOpen: false, whose: "all" });
   window.history.replaceState(null, "", "/");
 });
 afterEach(() => {

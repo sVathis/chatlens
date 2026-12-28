@@ -4,7 +4,7 @@ import { MainContent } from "../components/Layout/MainContent";
 import type { ChatExport } from "../model/chat";
 import { viberSource } from "../sources/viber";
 import { memoryArchives, setArchiveStore, type Finding } from "../storage";
-import { MARKS_SETTING, useFindingsStore } from "../store/findingsStore";
+import { MARKS_SETTING, WHOSE_SETTING, useFindingsStore } from "../store/findingsStore";
 import { useLibraryStore } from "../store/libraryStore";
 import { useMessageStore } from "../store/messageStore";
 import { fakeLibrary, type FakeLibrary } from "./fixtures/fakeLibrary";
@@ -97,7 +97,7 @@ beforeEach(() => {
   window.localStorage.clear();
   useMessageStore.setState(initialState, true);
   useLibraryStore.setState(initialLibrary, true);
-  useFindingsStore.setState({ screenOpen: false, marksOn: true, marks: null, marksKey: null });
+  useFindingsStore.setState({ screenOpen: false, marksOn: true, whose: "all", marks: null, marksKey: null });
 });
 afterEach(() => {
   unmountApp();
@@ -226,6 +226,66 @@ describe("the switch for the marks", () => {
     window.localStorage.setItem(MARKS_SETTING, "off");
     vi.resetModules();
     expect(await fresh()).toBe(false);
+  });
+});
+
+describe("whose messages are marked", () => {
+  const select = () => document.querySelector<HTMLSelectElement>("select[data-findings-whose], [data-findings-whose] select");
+  function choose(value: string) {
+    const element = select()!;
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!.call(element, value);
+    element.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+
+  it("follows the Findings screen's choice, at once and without asking again", async () => {
+    serve();
+    await show();
+    await waitFor(() => marks().length === 2, "the marks");
+    const asked = findingRequests().length;
+
+    useFindingsStore.getState().openScreen();
+    await waitFor(() => select() !== null, "the choice");
+    expect(select()!.value).toBe("all");
+
+    choose("others");
+    await waitFor(() => marks().length === 1, "the owner's mark to go");
+    expect(mark("103")).not.toBeNull();
+    expect(mark("102")).toBeNull();
+    // Nothing is left on the row that lost its mark
+    expect(row("102")!.className).toBe("chatlens-message-row");
+    expect(row("102")!.querySelector("[data-finding-line]")).toBeNull();
+    expect(window.localStorage.getItem(WHOSE_SETTING)).toBe("others");
+
+    choose("mine");
+    await waitFor(() => mark("102") !== null, "the owner's mark");
+    expect(mark("103")).toBeNull();
+
+    choose("all");
+    await waitFor(() => marks().length === 2, "both marks");
+    expect(window.localStorage.getItem(WHOSE_SETTING)).toBe("all");
+    expect(findingRequests()).toHaveLength(asked);
+  });
+
+  it("stays as it was left, for the marks and for the screen", async () => {
+    window.localStorage.setItem(WHOSE_SETTING, "others");
+    vi.resetModules();
+    const fresh = async () => (await import("../store/findingsStore")).useFindingsStore.getState().whose;
+    expect(await fresh()).toBe("others");
+
+    // Anything else kept there is taken for no choice
+    window.localStorage.setItem(WHOSE_SETTING, "nobody");
+    vi.resetModules();
+    expect(await fresh()).toBe("all");
+
+    useFindingsStore.setState({ whose: "others" });
+    serve();
+    await show();
+    await waitFor(() => marks().length === 1, "the one mark");
+    expect(mark("102")).toBeNull();
+    useFindingsStore.getState().openScreen();
+    await waitFor(() => select() !== null, "the choice");
+    expect(select()!.value).toBe("others");
+    await waitFor(() => fake.requests.some((request) => request.includes("mine=false")), "the list asked for other people's");
   });
 });
 
