@@ -147,6 +147,34 @@ describe("the server as it is run", () => {
     }
   });
 
+  it("reads the findings folder it is given when it starts", async () => {
+    const dataDir = tempDir("main-data");
+    const findingsDir = tempDir("main-findings");
+    // A made-up finding, in the shape the analysis writes
+    writeSourceFiles(findingsDir, {
+      "viber-analysis-1/findings.json": JSON.stringify([
+        { viber_id: "101", conversation_id: "viber:10", category: "sarcasm", severity: "low", confidence: "low", quote: "Hello there" },
+      ]),
+    });
+
+    try {
+      const base = await start({ CHATLENS_DATA: dataDir, CHATLENS_FINDINGS: findingsDir });
+      let runs: { run: string; findings: number }[] = [];
+      for (let attempt = 0; attempt < 100 && runs.length === 0; attempt++) {
+        ({ runs } = (await (await fetch(`${base}/api/findings/runs`)).json()) as { runs: typeof runs });
+        if (runs.length === 0) await Bun.sleep(50);
+      }
+      expect(runs).toMatchObject([{ run: "viber-analysis-1", findings: 1 }]);
+      const { total } = (await (await fetch(`${base}/api/findings`)).json()) as { total: number };
+      expect(total).toBe(1);
+    } finally {
+      await stop?.();
+      stop = null;
+      rmSync(dataDir, { recursive: true, force: true });
+      rmSync(findingsDir, { recursive: true, force: true });
+    }
+  });
+
   it("won't start with an MCP token too short to be safe", async () => {
     const dataDir = tempDir("main-data");
     try {

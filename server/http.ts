@@ -4,6 +4,14 @@ import { hostname } from "node:os";
 import { resolve, sep } from "node:path";
 import { MAX_AVATAR_BYTES } from "../src/model/chat";
 import { isStorableKey, listAvatars, putAvatar, readAvatar, removeAvatar } from "./avatars";
+import {
+  CONFIDENCES,
+  FINDINGS_ORDERS,
+  listFindingRuns,
+  listFindings,
+  scanFindings,
+  type FindingsOrder,
+} from "./findings";
 import { ImportError, previewImport, runImport } from "./importer";
 import {
   describeArchives,
@@ -32,6 +40,8 @@ export interface ServerOptions {
   allowedHosts?: string[];
   /** The read-only MCP endpoint, served at MCP_PATH when given (see mcp.ts). */
   mcp?: McpEndpoint;
+  /** The folder analysis findings are read from (see findings.ts). Without one there are none. */
+  findingsDir?: string;
 }
 
 /** Where the MCP endpoint is served. */
@@ -329,6 +339,68 @@ function handleSearch(url: URL, library: Library): Response {
   );
 }
 
+/**
+ * GET /api/findings: what an analysis marked in messages, the gravest first (see
+ * FindingsParams).
+ *   person        only about messages this person sent (a key from /api/people)
+ *   mine          true for the owner's own messages only, false for other people's
+ *   archive       only messages in this archive
+ *   conversation  only this conversation
+ *   run           only this analysis run (a name from /api/findings/runs)
+ *   category, severity   only these; several are given with commas
+ *   confidence    at least this sure: high, medium or low
+ *   q             words to find in the quote or the reason
+ *   after, before a date or an ISO time: at or after, and before
+ *   order         severity (unless said), newest or oldest
+ *   limit, offset which of the matches to return
+ */
+function handleFindings(url: URL, library: Library): Response {
+  const param = (name: string) => url.searchParams.get(name);
+  const refuse = (error: string) => json({ error }, 400);
+  const list = (name: string) => param(name)?.split(",").map((part) => part.trim()).filter(Boolean);
+
+  const archive = param("archive");
+  const archiveId = archive === null ? undefined : parseArchiveId(archive);
+  if (archiveId === null) return refuse("archive must be an archive's ID.");
+
+  const mine = param("mine");
+  if (mine !== null && mine !== "true" && mine !== "false") return refuse("mine must be true or false.");
+
+  const confidence = param("confidence")?.trim().toLowerCase();
+  if (confidence !== undefined && !CONFIDENCES.includes(confidence)) {
+    return refuse(`confidence must be one of: ${CONFIDENCES.join(", ")}.`);
+  }
+  const order = (param("order") ?? undefined) as FindingsOrder | undefined;
+  if (order !== undefined && !FINDINGS_ORDERS.includes(order)) {
+    return refuse(`order must be one of: ${FINDINGS_ORDERS.join(", ")}.`);
+  }
+  const [after, before] = [parseTime(param("after")), parseTime(param("before"))];
+  if (after === null || before === null) {
+    return refuse("after and before must be a date (2026-03-01) or an ISO time.");
+  }
+  const [limit, offset] = [wholeNumber(param("limit")), wholeNumber(param("offset"))];
+  if (limit === null || offset === null) return refuse("limit and offset must be whole numbers.");
+
+  return json(
+    listFindings(library, {
+      person: param("person") ?? undefined,
+      mine: mine === null ? undefined : mine === "true",
+      archiveId,
+      conversationId: param("conversation") ?? undefined,
+      run: param("run") ?? undefined,
+      categories: list("category"),
+      severities: list("severity"),
+      minConfidence: confidence,
+      query: param("q") ?? undefined,
+      after,
+      before,
+      order,
+      limit,
+      offset,
+    }),
+  );
+}
+
 function handleApi(request: Request, url: URL, library: Library): Response {
   const path = url.pathname.slice("/api/".length).split("/");
 
@@ -345,6 +417,11 @@ function handleApi(request: Request, url: URL, library: Library): Response {
   }
 
   if (path.length === 1 && path[0] === "search") return handleSearch(url, library);
+  if (path[0] === "findings") {
+    if (path.length === 1) return handleFindings(url, library);
+    if (path.length === 2 && path[1] === "runs") return json({ runs: listFindingRuns(library) });
+    return notFound("Endpoint");
+  }
   if (path.length === 1 && path[0] === "people") {
     const archive = url.searchParams.get("archive");
     const archiveId = archive === null ? undefined : parseArchiveId(archive);
@@ -445,17 +522,28 @@ async function readBody(request: Request): Promise<Record<string, unknown> | nul
 }
 
 /**
- * The routes that change the library: importing an export, removing an archive, and
- * storing or removing a contact picture.
+ * The routes that change the library: importing an export, removing an archive, storing
+ * or removing a contact picture, and reading the findings folder again.
  */
 async function handleWrite(
   request: Request,
   url: URL,
   library: Library,
   sources: SourceRoots,
+  findingsDir: string | undefined,
 ): Promise<Response> {
   if (!isOwnRequest(request, url)) return json({ error: "This request didn't come from ChatLens." }, 403);
   const path = url.pathname.slice("/api/".length).split("/");
+
+  // Reads the findings folder again now, without waiting for the server to look
+  if (request.method === "POST" && path.length === 2 && path[0] === "findings" && path[1] === "scan") {
+    try {
+      return json(await scanFindings(library, findingsDir));
+    } catch (error) {
+      console.error("[server] Reading the findings folder failed:", error);
+      return json({ error: "The findings couldn't be read. Nothing was changed." }, 500);
+    }
+  }
 
   if (path.length === 2 && path[0] === "avatars" && path[1] === "picture") {
     try {
@@ -505,10 +593,18 @@ async function handleWrite(
 /**
  * Answers a request. Everything is a read, except importing an export (POST /api/imports),
  * removing an archive (DELETE /api/archives/:id), and storing or removing a contact
- * picture (PUT and DELETE /api/avatars/picture). POST /mcp is the MCP endpoint, which
- * only reads, when it is turned on.
+ * picture (PUT and DELETE /api/avatars/picture), and reading the findings folder again
+ * (POST /api/findings/scan). POST /mcp is the MCP endpoint, which only reads, when it is
+ * turned on.
  */
-export function createHandler({ library, staticDir, sources = {}, allowedHosts = [], mcp }: ServerOptions) {
+export function createHandler({
+  library,
+  staticDir,
+  sources = {},
+  allowedHosts = [],
+  mcp,
+  findingsDir,
+}: ServerOptions) {
   return (request: Request): Response | Promise<Response> => {
     const url = new URL(request.url);
     if (!isKnownHost(request.headers.get("Host") ?? url.host, allowedHosts)) {
@@ -525,7 +621,7 @@ export function createHandler({ library, staticDir, sources = {}, allowedHosts =
     }
     if (request.method !== "GET" && request.method !== "HEAD") {
       return url.pathname.startsWith("/api/")
-        ? handleWrite(request, url, library, sources)
+        ? handleWrite(request, url, library, sources, findingsDir)
         : new Response("Method not allowed", { status: 405, headers: { Allow: "GET, HEAD" } });
     }
 

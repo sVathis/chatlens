@@ -33,14 +33,15 @@ ENV NODE_ENV=production \
     CHATLENS_DATA=/data \
     CHATLENS_SOURCE_SKYPE=/sources/skype \
     CHATLENS_SOURCE_VIBER=/sources/viber \
-    CHATLENS_SOURCE_GMAIL=/sources/gmail
+    CHATLENS_SOURCE_GMAIL=/sources/gmail \
+    CHATLENS_FINDINGS=/findings
 
 COPY --from=build /app/dist ./dist
 COPY --from=build /app/dist-server/main.js ./server.js
 
-# The library belongs to the unprivileged user the server runs as. The source folders are
-# mount points: what is mounted there is only ever read.
-RUN mkdir -p /data /sources/skype /sources/viber /sources/gmail && chown bun:bun /data
+# The library belongs to the unprivileged user the server runs as. The source folders and
+# the findings folder are mount points: what is mounted there is only ever read.
+RUN mkdir -p /data /sources/skype /sources/viber /sources/gmail /findings && chown bun:bun /data
 USER bun
 
 VOLUME ["/data"]
