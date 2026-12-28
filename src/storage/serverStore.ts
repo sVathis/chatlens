@@ -6,6 +6,10 @@ import {
   type ArchiveSummary,
   type AvatarBackend,
   type ConversationContents,
+  type FindingRun,
+  type FindingsReader,
+  type FindingsResult,
+  type FindingsScan,
   type ImportPreview,
   type ImportResult,
   type LibraryManager,
@@ -132,6 +136,27 @@ export class ServerArchiveStore implements ArchiveStore {
       await this.change("DELETE", `archives/${archivePath(archiveId)}`);
       this.release(archiveId);
     },
+  };
+
+  readonly findings: FindingsReader = {
+    list: (filter = {}) => {
+      const query = new URLSearchParams();
+      const add = (name: string, value: string | number | boolean | undefined) => {
+        if (value !== undefined && value !== "") query.set(name, String(value));
+      };
+      add("run", filter.run);
+      add("severity", filter.severities?.join(","));
+      add("category", filter.categories?.join(","));
+      add("mine", filter.mine);
+      add("q", filter.query?.trim());
+      add("order", filter.order);
+      add("limit", filter.limit);
+      add("offset", filter.offset);
+      const asked = query.toString();
+      return this.read<FindingsResult>(`findings${asked ? `?${asked}` : ""}`);
+    },
+    runs: async () => (await this.read<{ runs: FindingRun[] }>("findings/runs")).runs,
+    rescan: () => this.change<FindingsScan>("POST", "findings/scan"),
   };
 
   listArchives(filter?: ArchiveFilter): Promise<ArchiveSummary[]> {
