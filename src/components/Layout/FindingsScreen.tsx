@@ -29,7 +29,7 @@ import {
   type FindingsOrder,
   type FindingsResult,
 } from "../../storage";
-import { useFindingsStore } from "../../store/findingsStore";
+import { useFindingsStore, type Whose } from "../../store/findingsStore";
 import { useLibraryStore } from "../../store/libraryStore";
 import { useMessageStore } from "../../store/messageStore";
 import { SEVERITIES, SEVERITY_COLORS, findingWords as words } from "../../utils/findingLabels";
@@ -151,8 +151,6 @@ function FindingCard({ finding, onOpen }: { finding: Finding; onOpen: (finding: 
   );
 }
 
-type Whose = "all" | "mine" | "others";
-
 export function FindingsScreen() {
   const opened = useFindingsStore((state) => state.screenOpen);
   const close = useFindingsStore((state) => state.closeScreen);
@@ -163,7 +161,9 @@ export function FindingsScreen() {
   const [run, setRun] = useState("");
   const [severities, setSeverities] = useState<string[]>([]);
   const [category, setCategory] = useState("");
-  const [whose, setWhose] = useState<Whose>("all");
+  // Kept between visits, and what the marks in a conversation go by too
+  const whose = useFindingsStore((state) => state.whose);
+  const setWhose = useFindingsStore((state) => state.setWhose);
   const [order, setOrder] = useState<FindingsOrder>("severity");
   const [typed, setTyped] = useState("");
   const [query] = useDebouncedValue(typed, 250);

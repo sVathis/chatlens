@@ -11,6 +11,7 @@ import { useLook } from "../../look";
 import { SkypeDateRow } from "./SkypeDateRow";
 import { FindingMark } from "./FindingMark";
 import { useFindingMarks } from "../../hooks/useFindingMarks";
+import { showsFindingsOf, useFindingsStore } from "../../store/findingsStore";
 import {
   DEEP_LINK_MAX_SCROLL_FRAMES,
   DEEP_LINK_SETTLED_FRAMES,
@@ -76,6 +77,8 @@ export function MessageList({
   const look = useLook();
   // Null while the marks are switched off: nothing below then adds anything to a row
   const findingMarks = useFindingMarks();
+  // Whose messages are marked: as chosen in the Findings screen
+  const findingsWhose = useFindingsStore((state) => state.whose);
   const [flashedRequestId, setFlashedRequestId] = useState<number | null>(null);
 
   const filteredMessages = useMemo(() => {
@@ -229,6 +232,9 @@ export function MessageList({
             !isDate && (message.type === "system" || message.type === "call" || message.type === "notice");
           const isDeepLinkTarget =
             !isDate && deepLinkHighlight?.messageId === message.id;
+          // Its findings, when there are marks and its sender's are among those shown
+          const marked =
+            (!isDate && showsFindingsOf(findingsWhose, message.isOwner) && findingMarks?.[message.id]) || undefined;
           const isFlashing =
             isDeepLinkTarget &&
             deepLinkHighlight.settled &&
@@ -301,7 +307,7 @@ export function MessageList({
                       "chatlens-deeplink-approximate",
                     isFlashing && "chatlens-deeplink-flash",
                     // Only a marked row, and only while marks are on (styles/findingMarks.css)
-                    findingMarks?.[message.id] && "chatlens-has-finding",
+                    marked && "chatlens-has-finding",
                   ]
                     .filter(Boolean)
                     .join(" ")}
@@ -329,8 +335,8 @@ export function MessageList({
                     isGroup={isGroup}
                     onCopyLink={onCopyMessageLink}
                   />
-                  {findingMarks?.[message.id] && (
-                    <FindingMark findings={findingMarks[message.id]} bubbleOnRight={!isCentred && message.isOwner} />
+                  {marked && (
+                    <FindingMark findings={marked} bubbleOnRight={!isCentred && message.isOwner} />
                   )}
                   {isSearchResult && onGoToOriginal && (
                     // Under the result, on the side its bubble is on
